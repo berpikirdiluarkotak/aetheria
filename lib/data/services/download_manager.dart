@@ -356,6 +356,7 @@ class DownloadManager {
           audioPath: audioPath,
           cancelToken: cancelToken,
           initialTotalBytes: streamInfo.contentLength ?? 0,
+          httpHeaders: streamInfo.httpHeaders,
           onProgress: (downloaded, totalBytes) {
             db.updateDownloadProgress(
               trackId: track.id,

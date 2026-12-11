@@ -80,18 +80,30 @@ Future<({String path, int size})?> downloadStreamToCache({
   required String url,
   required String subDir,
   required String fileName,
+  Map<String, String> httpHeaders = const {},
 }) async {
   final baseDir = await getApplicationSupportDirectory();
   final dir = Directory(p.join(baseDir.path, subDir));
   if (!await dir.exists()) await dir.create(recursive: true);
   final outPath = p.join(dir.path, fileName);
   final tmpPath = '$outPath.part';
-  await dio.download(url, tmpPath);
-  final file = File(tmpPath);
-  if (await file.exists()) {
-    final size = await file.length();
-    await file.rename(outPath);
-    return (path: outPath, size: size);
+  try {
+    await dio.download(
+      url,
+      tmpPath,
+      options: httpHeaders.isEmpty ? null : Options(headers: httpHeaders),
+    );
+    final file = File(tmpPath);
+    if (await file.exists()) {
+      final size = await file.length();
+      if (size > 0) {
+        await file.rename(outPath);
+        return (path: outPath, size: size);
+      }
+      await file.delete();
+    }
+  } catch (_) {
+    await deleteLocalFileIfExists(tmpPath);
   }
   return null;
 }
@@ -163,6 +175,7 @@ Future<({String audioPath, int fileSize})> downloadFileWithRangeResume({
   required CancelToken cancelToken,
   required int initialTotalBytes,
   required void Function(int downloaded, int total) onProgress,
+  Map<String, String> httpHeaders = const {},
 }) async {
   const chunkSize = 512 * 1024;
   final partPath = '$audioPath.part';
@@ -176,7 +189,10 @@ Future<({String audioPath, int fileSize})> downloadFileWithRangeResume({
       cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.stream,
-        headers: {'Range': 'bytes=$existingBytes-${existingBytes + chunkSize - 1}'},
+        headers: {
+          ...httpHeaders,
+          'Range': 'bytes=$existingBytes-${existingBytes + chunkSize - 1}',
+        },
         validateStatus: (s) => s != null && (s == 200 || s == 206),
       ),
     );
@@ -247,7 +263,10 @@ Future<({String audioPath, int fileSize})> downloadFileWithRangeResume({
         cancelToken: cancelToken,
         options: Options(
           responseType: ResponseType.stream,
-          headers: {'Range': 'bytes=$downloaded-$rangeEnd'},
+          headers: {
+            ...httpHeaders,
+            'Range': 'bytes=$downloaded-$rangeEnd',
+          },
           validateStatus: (s) => s != null && (s == 200 || s == 206),
         ),
       );

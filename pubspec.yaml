@@ -1,7 +1,7 @@
 name: aetheria
 description: "Aetheria: Cross-platform Apple Liquid Glass music streaming & offline player synced with YouTube Music."
 publish_to: 'none'
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: ^3.14.0

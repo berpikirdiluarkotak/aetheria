@@ -431,6 +431,7 @@ class AetheriaAudioEngine {
     try {
       String mediaUri;
       String qualityBadge = track.qualityBadgeLabel;
+      Map<String, String> streamHeaders = const {};
 
       // 1. Check explicit offline download first (<80ms target; supports IO files & Web CacheStorage)
       final offlineUri = _snapshot.displayMode == MediaDisplayMode.audio
@@ -452,7 +453,7 @@ class AetheriaAudioEngine {
             'Lagu belum diunduh. Matikan Offline Mode untuk streaming.',
           );
         } else {
-          // 3. Resolve from YouTube Music InnerTube
+          // Resolve from YouTube Music InnerTube
           final includeVideo =
               _snapshot.displayMode == MediaDisplayMode.video;
           final prebuffered = !forceRefresh && !includeVideo
@@ -467,6 +468,7 @@ class AetheriaAudioEngine {
                   forceRefresh: forceRefresh,
                 );
           if (epoch != _playEpoch) return;
+          streamHeaders = streamInfo.httpHeaders;
           mediaUri = resolveWebSafeUrl(
             (includeVideo && streamInfo.videoUrl != null)
                 ? streamInfo.videoUrl!
@@ -501,7 +503,11 @@ class AetheriaAudioEngine {
 
           // Smart Playback Cache in background
           if (!includeVideo && !track.isOfflineAvailable) {
-            unawaited(_cacheStreamInBackground(track.id, streamInfo.audioUrl));
+            unawaited(_cacheStreamInBackground(
+              track.id,
+              streamInfo.audioUrl,
+              httpHeaders: streamHeaders,
+            ));
           }
         }
       }
@@ -524,7 +530,11 @@ class AetheriaAudioEngine {
         throw StateError('Audio player gagal diinisialisasi');
       }
       await player.open(
-        Media(mediaUri, start: startPosition),
+        Media(
+          mediaUri,
+          start: startPosition,
+          httpHeaders: streamHeaders.isEmpty ? null : streamHeaders,
+        ),
         play: true,
       );
       if (epoch != _playEpoch) return;
@@ -654,7 +664,11 @@ class AetheriaAudioEngine {
     } catch (_) {}
   }
 
-  Future<void> _cacheStreamInBackground(String trackId, String url) async {
+  Future<void> _cacheStreamInBackground(
+    String trackId,
+    String url, {
+    Map<String, String> httpHeaders = const {},
+  }) async {
     if (_cachingTrackIds.contains(trackId) || !PlatformCapabilities.supportsLocalFilesystem) {
       return;
     }
@@ -665,6 +679,7 @@ class AetheriaAudioEngine {
         url: url,
         subDir: 'playback_cache',
         fileName: '$trackId.audio',
+        httpHeaders: httpHeaders,
       );
       if (saved != null) {
         db.upsertPlaybackCache(

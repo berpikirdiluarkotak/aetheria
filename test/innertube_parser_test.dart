@@ -1,3 +1,4 @@
+import 'package:aetheria/core/models/ytm_models.dart';
 import 'package:aetheria/data/services/innertube_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -153,5 +154,22 @@ void main() {
     expect(next.upNextTracks.length, 1);
     expect(next.upNextTracks.first.title, 'My Ordinary Life');
     expect(next.upNextTracks.first.durationMs, 230000);
+  });
+
+  test('YtmStreamInfo preserves custom HTTP headers and expiry checks', () {
+    final stream = YtmStreamInfo(
+      trackId: 'iLat8Ly2O1M',
+      audioUrl: 'https://example.com/audio.webm',
+      codec: 'Opus',
+      bitrateKbps: 160,
+      itag: 251,
+      contentLength: 6431315,
+      httpHeaders: const {
+        'User-Agent': 'com.google.ios.youtube/1.0 (RealityDevice14,1)',
+      },
+      expiresAt: DateTime.now().add(const Duration(hours: 5)),
+    );
+    expect(stream.httpHeaders['User-Agent'], contains('RealityDevice14,1'));
+    expect(stream.isExpired, isFalse);
   });
 }

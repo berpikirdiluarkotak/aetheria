@@ -133,6 +133,7 @@ class YtmStreamInfo {
   final int itag;
   final double loudnessDb;
   final int? contentLength;
+  final Map<String, String> httpHeaders;
   final DateTime expiresAt;
 
   const YtmStreamInfo({
@@ -144,6 +145,7 @@ class YtmStreamInfo {
     required this.itag,
     this.loudnessDb = 0.0,
     this.contentLength,
+    this.httpHeaders = const {},
     required this.expiresAt,
   });
 

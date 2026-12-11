@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/design_tokens.dart';
+import '../../data/services/audio_engine.dart' show PlaybackLifecycle;
 import '../../providers/app_providers.dart';
 import 'liquid_glass_surface.dart';
 import 'spring_pressable.dart';
@@ -98,13 +99,17 @@ class FloatingMiniPlayer extends ConsumerWidget {
                         ),
                         const SizedBox(height: 1),
                         Text(
-                          track.artistDisplay,
+                          playback.lifecycle == PlaybackLifecycle.error
+                              ? 'Gagal memutar · Ketuk Putar untuk coba lagi'
+                              : track.artistDisplay,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w500,
-                            color: subFg,
+                            color: playback.lifecycle == PlaybackLifecycle.error
+                                ? theme.colorScheme.error
+                                : subFg,
                           ),
                         ),
                       ],

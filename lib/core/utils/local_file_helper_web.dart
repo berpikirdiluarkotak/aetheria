@@ -140,6 +140,7 @@ Future<({String path, int size})?> downloadStreamToCache({
   required String url,
   required String subDir,
   required String fileName,
+  Map<String, String> httpHeaders = const {},
 }) async =>
     null;
 
@@ -158,6 +159,7 @@ Future<({String audioPath, int fileSize})> downloadFileWithRangeResume({
   required CancelToken cancelToken,
   required int initialTotalBytes,
   required void Function(int downloaded, int total) onProgress,
+  Map<String, String> httpHeaders = const {},
 }) async =>
     throw UnsupportedError('Use downloadWebTrackOffline on Web');
 

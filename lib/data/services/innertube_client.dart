@@ -61,6 +61,7 @@ class InnerTubeClient {
   YtmCredentials? _credentials;
   ExtractorPatchConfig _patchConfig = const ExtractorPatchConfig();
   String _visitorData = '';
+  String _ytVisitorData = '';
   final Map<String, YtmStreamInfo> _streamCache = {};
 
   static const Map<YtmItemKind, String> searchFilterParams = {
@@ -395,15 +396,61 @@ class InnerTubeClient {
           }
         } catch (_) {}
       }
+      throw StateError(
+        'Stream audio tidak dapat di-resolve di browser untuk $videoId',
+      );
     }
 
-    // Primary strategy: InnerTube ANDROID_VR / IOS / ANDROID_MUSIC player endpoint
-    // (returns direct unthrottled audio & video URLs without cipher overhead).
-    final candidates = <Map<String, dynamic>>[
-      {
-        'client': {
+    final ytVisitor = await _ensureYoutubeVisitorData();
+    YtmStreamInfo? partialFallback;
+
+    // Ordered native InnerTube player profiles (VISIONOS provides unrestricted
+    // full-range Opus/AAC + HLS playback without PO-token 403 cutoffs).
+    final profiles = <({
+      String userAgent,
+      String clientNameId,
+      String? clientVersionHeader,
+      Map<String, dynamic> clientPayload,
+    })>[
+      (
+        userAgent:
+            'com.google.ios.youtube/1.0 (RealityDevice14,1; U; CPU OS 1_2 like Mac OS X)',
+        clientNameId: '101',
+        clientVersionHeader: '0.1',
+        clientPayload: {
+          'clientName': 'VISIONOS',
+          'clientVersion': '0.1',
+          'osName': 'visionOS',
+          'hl': 'id',
+          'gl': 'ID',
+          if (ytVisitor.isNotEmpty) 'visitorData': ytVisitor,
+        },
+      ),
+      (
+        userAgent:
+            'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+        clientNameId: '5',
+        clientVersionHeader: '20.10.4',
+        clientPayload: {
+          'clientName': 'IOS',
+          'clientVersion': '20.10.4',
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+          'hl': 'id',
+          'gl': 'ID',
+          if (ytVisitor.isNotEmpty) 'visitorData': ytVisitor,
+        },
+      ),
+      (
+        userAgent:
+            'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        clientNameId: '28',
+        clientVersionHeader: '1.65.10',
+        clientPayload: {
           'clientName': 'ANDROID_VR',
-          'clientVersion': '1.60.19',
+          'clientVersion': '1.65.10',
           'deviceMake': 'Oculus',
           'deviceModel': 'Quest 3',
           'androidSdkVersion': 32,
@@ -411,152 +458,247 @@ class InnerTubeClient {
           'osVersion': '12L',
           'hl': 'id',
           'gl': 'ID',
+          if (ytVisitor.isNotEmpty) 'visitorData': ytVisitor,
         },
-      },
-      {
-        'client': {
-          'clientName': AppConstants.iosClientName,
-          'clientVersion': _patchConfig.iosVersion,
-          'deviceMake': 'Apple',
-          'deviceModel': 'iPhone16,2',
-          'osName': 'iPhone',
-          'osVersion': '18.1.0.22B83',
-          'hl': 'id',
-          'gl': 'ID',
-        },
-      },
-      {
-        'client': {
-          'clientName': AppConstants.androidMusicClientName,
-          'clientVersion': _patchConfig.androidMusicVersion,
-          'androidSdkVersion': 34,
+      ),
+      (
+        userAgent:
+            'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+        clientNameId: '3',
+        clientVersionHeader: '20.10.38',
+        clientPayload: {
+          'clientName': 'ANDROID',
+          'clientVersion': '20.10.38',
+          'userAgent':
+              'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
           'osName': 'Android',
-          'osVersion': '14',
+          'osVersion': '11',
           'hl': 'id',
           'gl': 'ID',
+          if (ytVisitor.isNotEmpty) 'visitorData': ytVisitor,
         },
-      },
+      ),
     ];
 
-    for (final clientCtx in candidates) {
+    for (final profile in profiles) {
       try {
-        final data = await _post(
-          'player',
-          {
-            'context': clientCtx,
+        final reqHeaders = <String, String>{
+          'Content-Type': 'application/json',
+          'User-Agent': profile.userAgent,
+          'X-YouTube-Client-Name': profile.clientNameId,
+          if (profile.clientVersionHeader != null)
+            'X-YouTube-Client-Version': profile.clientVersionHeader!,
+          if (ytVisitor.isNotEmpty) 'X-Goog-Visitor-Id': ytVisitor,
+        };
+        final resp = await _dio.post<dynamic>(
+          'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+          data: jsonEncode({
+            'context': {'client': profile.clientPayload},
             'videoId': videoId,
             'contentCheckOk': true,
-            'racyOk': true,
-          },
-          includeAuth: false,
+            'racyCheckOk': true,
+          }),
+          options: Options(headers: reqHeaders),
         );
-        final info = _extractStreamFromPlayerJson(
+        final raw = resp.data;
+        final data = raw is Map<String, dynamic>
+            ? raw
+            : jsonDecode(raw.toString()) as Map<String, dynamic>;
+        final mediaHeaders = <String, String>{'User-Agent': profile.userAgent};
+        final candidate = await _extractVerifiedStreamFromPlayerJson(
           videoId,
           data,
           quality: quality,
           includeVideo: includeVideo,
+          httpHeaders: mediaHeaders,
         );
-        if (info != null) {
-          _streamCache[cacheKey] = info;
-          return info;
+        if (candidate != null) {
+          if (candidate.score >= 2) {
+            _streamCache[cacheKey] = candidate.info;
+            return candidate.info;
+          }
+          partialFallback ??= candidate.info;
         }
       } catch (_) {}
     }
 
-    if (kIsWeb) {
-      throw StateError(
-        'Stream audio tidak dapat di-resolve di browser untuk $videoId',
-      );
-    }
-
-    // Fallback strategy: youtube_explode_dart androidSdkless + progressive muxed fallback if audio-only is 403-gated
-    final manifest = await _ytExplode.videos.streamsClient.getManifest(
-      videoId,
-      ytClients: const [yte.YoutubeApiClient.androidSdkless],
-    );
-    final audioStreams = manifest.audioOnly.toList();
-    if (audioStreams.isEmpty && manifest.muxed.isEmpty) {
-      throw StateError('Tidak ada stream audio yang tersedia untuk $videoId');
-    }
-
-    audioStreams.sort((a, b) {
-      final aIsOpus = a.audioCodec.toLowerCase().contains('opus');
-      final bIsOpus = b.audioCodec.toLowerCase().contains('opus');
-      if (quality == QualityProfile.ultra) {
-        final aScore = a.bitrate.bitsPerSecond;
-        final bScore = b.bitrate.bitsPerSecond;
-        return bScore.compareTo(aScore);
-      }
-      final targetBps = quality.targetBitrateKbps * 1000;
-      final aDiff = (a.bitrate.bitsPerSecond - targetBps).abs() +
-          (aIsOpus ? 0 : 12000);
-      final bDiff = (b.bitrate.bitsPerSecond - targetBps).abs() +
-          (bIsOpus ? 0 : 12000);
-      return aDiff.compareTo(bDiff);
-    });
-
-    final muxed = manifest.muxed.toList()
-      ..sort((a, b) =>
-          b.videoResolution.height.compareTo(a.videoResolution.height));
-    yte.StreamInfo chosen =
-        audioStreams.isNotEmpty ? audioStreams.first : muxed.first;
-
-    // Verify the full byte range isn't PO-token blocked (403); if it is, use reliable progressive muxed MP4
-    if (audioStreams.isNotEmpty && muxed.isNotEmpty) {
+    // Fallback strategy: youtube_explode_dart across individual clients
+    // (each client tried independently so one 403 video-only tag doesn't abort others).
+    final explodeClients = <yte.YoutubeApiClient>[
+      yte.YoutubeApiClient.androidSdkless,
+      yte.YoutubeApiClient.ios,
+      yte.YoutubeApiClient.androidVr,
+      yte.YoutubeApiClient.android,
+    ];
+    Object? lastExplodeError;
+    for (final client in explodeClients) {
       try {
-        final total = chosen.size.totalBytes;
-        final probe = await _dio.get<ResponseBody>(
-          chosen.url.toString(),
-          options: Options(
-            responseType: ResponseType.stream,
-            headers: {
-              'Range':
-                  'bytes=${total > 1024 ? total - 1024 : 0}-${total > 0 ? total - 1 : 0}',
+        final manifest = await _ytExplode.videos.streamsClient.getManifest(
+          videoId,
+          ytClients: [client],
+        );
+
+        final audioStreams = manifest.audioOnly.toList()
+          ..sort((a, b) {
+            final aIsOpus = a.audioCodec.toLowerCase().contains('opus');
+            final bIsOpus = b.audioCodec.toLowerCase().contains('opus');
+            if (quality == QualityProfile.ultra) {
+              return b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond);
+            }
+            final targetBps = quality.targetBitrateKbps * 1000;
+            final aDiff = (a.bitrate.bitsPerSecond - targetBps).abs() +
+                (aIsOpus ? 0 : 12000);
+            final bDiff = (b.bitrate.bitsPerSecond - targetBps).abs() +
+                (bIsOpus ? 0 : 12000);
+            return aDiff.compareTo(bDiff);
+          });
+
+        final muxed = manifest.muxed.toList()
+          ..sort((a, b) =>
+              b.videoResolution.height.compareTo(a.videoResolution.height));
+
+        if (audioStreams.isEmpty && muxed.isEmpty) continue;
+
+        final candidates = <yte.StreamInfo>[
+          if (includeVideo && muxed.isNotEmpty) ...muxed,
+          ...audioStreams,
+          if (!includeVideo) ...muxed,
+        ];
+
+        for (final chosen in candidates.take(4)) {
+          final clientUa =
+              (client.payload['context']?['client']?['userAgent'] as String?) ??
+                  'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+          final mediaHdrs = <String, String>{'User-Agent': clientUa};
+          final score = await _probeStreamReachable(
+            chosen.url.toString(),
+            mediaHdrs,
+            contentLength: chosen.size.totalBytes,
+          );
+          if (score <= 0) continue;
+
+          String? videoUrl;
+          if (includeVideo && muxed.isNotEmpty) {
+            videoUrl = muxed.first.url.toString();
+          }
+          final isMuxed = chosen is yte.MuxedStreamInfo;
+          final resolved = YtmStreamInfo(
+            trackId: videoId,
+            audioUrl: chosen.url.toString(),
+            videoUrl: videoUrl,
+            codec: isMuxed
+                ? 'AAC'
+                : ((chosen as yte.AudioStreamInfo)
+                        .audioCodec
+                        .toLowerCase()
+                        .contains('opus')
+                    ? 'Opus'
+                    : 'AAC'),
+            bitrateKbps: (chosen.bitrate.kiloBitsPerSecond).round().clamp(48, 320),
+            itag: chosen.tag,
+            contentLength: chosen.size.totalBytes,
+            httpHeaders: mediaHdrs,
+            expiresAt: DateTime.now().add(const Duration(hours: 5)),
+          );
+          if (score >= 2) {
+            _streamCache[cacheKey] = resolved;
+            return resolved;
+          }
+          partialFallback ??= resolved;
+        }
+      } catch (e) {
+        lastExplodeError = e;
+      }
+    }
+
+    if (partialFallback != null) {
+      _streamCache[cacheKey] = partialFallback;
+      return partialFallback;
+    }
+
+    if (lastExplodeError != null) {
+      throw lastExplodeError;
+    }
+    throw StateError('Tidak ada stream audio yang dapat diputar untuk $videoId');
+  }
+
+  Future<String> _ensureYoutubeVisitorData() async {
+    if (_ytVisitorData.isNotEmpty) return _ytVisitorData;
+    try {
+      final resp = await _dio.post<dynamic>(
+        'https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false',
+        data: jsonEncode({
+          'context': {
+            'client': {
+              'clientName': 'WEB',
+              'clientVersion': '2.20250312.04.00',
             },
+          },
+        }),
+        options: Options(headers: const {'Content-Type': 'application/json'}),
+      );
+      final raw = resp.data;
+      final map = raw is Map<String, dynamic>
+          ? raw
+          : jsonDecode(raw.toString()) as Map<String, dynamic>;
+      final vd = _digString(map, ['responseContext', 'visitorData']);
+      if (vd != null && vd.isNotEmpty) {
+        _ytVisitorData = vd;
+        return vd;
+      }
+    } catch (_) {}
+    return _visitorData;
+  }
+
+  /// Returns 2 when start & near-EOF range succeed, 1 when start-only succeeds, 0 when blocked.
+  Future<int> _probeStreamReachable(
+    String url,
+    Map<String, String> headers, {
+    int? contentLength,
+  }) async {
+    try {
+      final r0 = await _dio.get<List<int>>(
+        url,
+        options: Options(
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 6),
+          headers: {...headers, 'Range': 'bytes=0-1023'},
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      if (r0.statusCode != 200 && r0.statusCode != 206) {
+        return 0;
+      }
+      if (contentLength != null && contentLength > 4096) {
+        final endStart = contentLength - 2048;
+        final rEnd = await _dio.get<List<int>>(
+          url,
+          options: Options(
+            responseType: ResponseType.bytes,
+            receiveTimeout: const Duration(seconds: 6),
+            headers: {...headers, 'Range': 'bytes=$endStart-${contentLength - 1}'},
             validateStatus: (s) => s != null && s < 500,
           ),
         );
-        if (probe.statusCode == 403 || probe.statusCode == 400) {
-          chosen = muxed.first;
+        if (rEnd.statusCode == 200 || rEnd.statusCode == 206) {
+          return 2;
         }
-      } catch (_) {
-        chosen = muxed.first;
+        return 1;
       }
+      return 2;
+    } catch (_) {
+      return 0;
     }
-
-    String? videoUrl;
-    if (includeVideo && muxed.isNotEmpty) {
-      videoUrl = muxed.first.url.toString();
-    }
-
-    final isMuxed = chosen is yte.MuxedStreamInfo;
-    final resolved = YtmStreamInfo(
-      trackId: videoId,
-      audioUrl: chosen.url.toString(),
-      videoUrl: videoUrl,
-      codec: isMuxed
-          ? 'AAC'
-          : ((chosen as yte.AudioStreamInfo)
-                  .audioCodec
-                  .toLowerCase()
-                  .contains('opus')
-              ? 'Opus'
-              : 'AAC'),
-      bitrateKbps: (chosen.bitrate.kiloBitsPerSecond).round().clamp(48, 320),
-      itag: chosen.tag,
-      contentLength: chosen.size.totalBytes,
-      expiresAt: DateTime.now().add(const Duration(hours: 5)),
-    );
-    _streamCache[cacheKey] = resolved;
-    return resolved;
   }
 
-  YtmStreamInfo? _extractStreamFromPlayerJson(
+  Future<({YtmStreamInfo info, int score})?>
+      _extractVerifiedStreamFromPlayerJson(
     String videoId,
     Map<String, dynamic> json, {
     required QualityProfile quality,
     required bool includeVideo,
-  }) {
+    required Map<String, String> httpHeaders,
+  }) async {
     final playability = json['playabilityStatus']?['status'] as String?;
     if (playability != 'OK') return null;
 
@@ -583,36 +725,22 @@ class InnerTubeClient {
 
     if (audioCandidates.isEmpty) return null;
 
-    Map<String, dynamic> pickBestAudio() {
-      // Priority per PRD 4.2: Opus itag 251 (~160kbps), AAC 141 (256kbps), AAC 140 (128kbps)
-      int scoreFormat(Map<String, dynamic> f) {
-        final itag = (f['itag'] as num?)?.toInt() ?? 0;
-        final bitrate = (f['bitrate'] as num?)?.toInt() ?? 128000;
-        final kbps = bitrate ~/ 1000;
-        return switch (quality) {
-          QualityProfile.low =>
-            (kbps - 64).abs() + (itag == 249 || itag == 250 ? -20 : 10),
-          QualityProfile.normal =>
-            (kbps - 128).abs() + (itag == 250 || itag == 140 ? -20 : 10),
-          QualityProfile.high =>
-            (itag == 251 ? -1000 : (kbps - 160).abs()),
-          QualityProfile.ultra =>
-            (itag == 141 ? -2000 : (itag == 251 ? -1000 : (256 - kbps).abs())),
-        };
-      }
-
-      audioCandidates.sort((a, b) => scoreFormat(a).compareTo(scoreFormat(b)));
-      return audioCandidates.first;
+    int scoreFormat(Map<String, dynamic> f) {
+      final itag = (f['itag'] as num?)?.toInt() ?? 0;
+      final bitrate = (f['bitrate'] as num?)?.toInt() ?? 128000;
+      final kbps = bitrate ~/ 1000;
+      return switch (quality) {
+        QualityProfile.low =>
+          (kbps - 64).abs() + (itag == 249 || itag == 250 ? -20 : 10),
+        QualityProfile.normal =>
+          (kbps - 128).abs() + (itag == 250 || itag == 140 ? -20 : 10),
+        QualityProfile.high => (itag == 251 ? -1000 : (kbps - 160).abs()),
+        QualityProfile.ultra =>
+          (itag == 141 ? -2000 : (itag == 251 ? -1000 : (256 - kbps).abs())),
+      };
     }
 
-    final bestAudio = pickBestAudio();
-    final itag = (bestAudio['itag'] as num?)?.toInt() ?? 251;
-    final mime = (bestAudio['mimeType'] as String? ?? '').toLowerCase();
-    final codec = mime.contains('opus') ? 'Opus' : 'AAC';
-    final bitrateKbps =
-        (((bestAudio['bitrate'] as num?)?.toInt() ?? 160000) / 1000).round();
-    final contentLen =
-        int.tryParse(bestAudio['contentLength']?.toString() ?? '');
+    audioCandidates.sort((a, b) => scoreFormat(a).compareTo(scoreFormat(b)));
 
     String? videoUrl;
     if (includeVideo) {
@@ -625,20 +753,51 @@ class InnerTubeClient {
         muxed.sort((a, b) => ((b['height'] as num?)?.toInt() ?? 0)
             .compareTo((a['height'] as num?)?.toInt() ?? 0));
         videoUrl = muxed.first['url'] as String?;
+      } else {
+        final hls = streamingData['hlsManifestUrl'] as String?;
+        if (hls != null && hls.isNotEmpty) {
+          videoUrl = hls;
+        }
       }
     }
 
-    return YtmStreamInfo(
-      trackId: videoId,
-      audioUrl: bestAudio['url'] as String,
-      videoUrl: videoUrl,
-      codec: codec,
-      bitrateKbps: bitrateKbps.clamp(48, 320),
-      itag: itag,
-      loudnessDb: loudnessDb,
-      contentLength: contentLen,
-      expiresAt: DateTime.now().add(Duration(seconds: expiresSec)),
-    );
+    ({YtmStreamInfo info, int score})? partialMatch;
+    for (final candidate in audioCandidates.take(4)) {
+      final url = candidate['url'] as String;
+      final contentLen =
+          int.tryParse(candidate['contentLength']?.toString() ?? '');
+      final score = await _probeStreamReachable(
+        url,
+        httpHeaders,
+        contentLength: contentLen,
+      );
+      if (score <= 0) continue;
+
+      final itag = (candidate['itag'] as num?)?.toInt() ?? 251;
+      final mime = (candidate['mimeType'] as String? ?? '').toLowerCase();
+      final codec = mime.contains('opus') ? 'Opus' : 'AAC';
+      final bitrateKbps =
+          (((candidate['bitrate'] as num?)?.toInt() ?? 160000) / 1000).round();
+
+      final info = YtmStreamInfo(
+        trackId: videoId,
+        audioUrl: url,
+        videoUrl: videoUrl,
+        codec: codec,
+        bitrateKbps: bitrateKbps.clamp(48, 320),
+        itag: itag,
+        loudnessDb: loudnessDb,
+        contentLength: contentLen,
+        httpHeaders: httpHeaders,
+        expiresAt: DateTime.now().add(Duration(seconds: expiresSec)),
+      );
+      if (score >= 2) {
+        return (info: info, score: 2);
+      }
+      partialMatch ??= (info: info, score: 1);
+    }
+
+    return partialMatch;
   }
 
   void dispose() {

@@ -429,6 +429,50 @@ class _NowPlayingCoreColumn extends ConsumerWidget {
 
             const SizedBox(height: 14),
 
+            if (playback.lifecycle == PlaybackLifecycle.error) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: theme.colorScheme.error.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: theme.colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        playback.errorMessage?.isNotEmpty == true
+                            ? playback.errorMessage!
+                            : 'Gagal memutar lagu. Periksa koneksi lalu coba lagi.',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () =>
+                          engine.playTrack(effectiveTrack, populateRadioIfSingle: false),
+                      child: const Text('Coba lagi'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             // Interactive Frosted 2-Line Live Lyric Preview Card
             SpringPressable(
               semanticLabel: 'Pratinjau lirik',
