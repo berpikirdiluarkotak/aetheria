@@ -179,17 +179,41 @@ jobs:
           name: aetheria-apple
           path: dist_apple/*
 
-  publish_release_artifacts:
-    name: Publish GitHub Release (on tag push v*)
-    needs: [build_android_web, build_linux, build_windows, build_macos_ios]
+  publish_core_release:
+    name: Publish Core Release (Windows, Android, Linux, Web)
+    needs: [build_android_web, build_linux, build_windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: all_artifacts
-      - name: Flatten & Release
+          name: aetheria-windows-x64
+          path: all_artifacts/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: aetheria-linux-x64
+          path: all_artifacts/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: aetheria-android-web
+          path: all_artifacts/android_web
+      - name: Publish Core Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: all_artifacts/**/*
           generate_release_notes: true
+
+  publish_apple_release:
+    name: Attach macOS & iOS to Release
+    needs: [build_macos_ios, publish_core_release]
+    if: always() && needs.build_macos_ios.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: aetheria-apple
+          path: apple_artifacts
+      - name: Upload Apple Assets to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apple_artifacts/*
