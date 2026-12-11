@@ -1,0 +1,191 @@
+import 'dart:io';
+
+import 'package:aetheria/core/models/download_task.dart';
+import 'package:aetheria/core/models/lyrics_model.dart';
+import 'package:aetheria/core/models/playlist.dart';
+import 'package:aetheria/core/models/track.dart';
+import 'package:aetheria/core/models/user_settings.dart';
+import 'package:aetheria/data/database/aetheria_database.dart';
+import 'package:aetheria/data/secure/credential_store.dart';
+import 'package:aetheria/data/services/audio_engine.dart';
+import 'package:aetheria/data/services/innertube_client.dart';
+import 'package:aetheria/data/services/progress_sync_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late AetheriaDatabase db;
+
+  setUp(() {
+    db = AetheriaDatabase.inMemory();
+  });
+
+  tearDown(() {
+    db.close();
+  });
+
+  Track sampleTrack(String id, String title, String artist) => Track(
+        id: id,
+        title: title,
+        artists: [ArtistRef(id: 'UC_$id', name: artist)],
+        albumId: 'MPRE_$id',
+        albumName: 'Album $title',
+        durationMs: 210000,
+        thumbnailUrl: 'https://example.com/$id.jpg',
+        createdAt: 1700000000000,
+      );
+
+  test('SQLite FTS5 search finds tracks offline by title or artist', () {
+    final t1 = sampleTrack('vid001', 'My Ordinary Life', 'The Living Tombstone')
+        .copyWith(downloadState: DownloadState.completed, localAudioPath: '/tmp/1.opus');
+    final t2 = sampleTrack('vid002', 'Teh Hijau', 'Tulus');
+
+    db.upsertTrack(t1);
+    db.upsertTrack(t2);
+
+    final allMatches = db.searchLocalTracks('Ordinary');
+    expect(allMatches.map((e) => e.id), contains('vid001'));
+    expect(allMatches.map((e) => e.id), isNot(contains('vid002')));
+
+    final offlineMatches = db.searchLocalTracks('Tulus', offlineOnly: true);
+    expect(offlineMatches, isEmpty);
+  });
+
+  test('Playlist keep_offline & track relations persist cleanly', () {
+    final t1 = sampleTrack('vid003', 'Negoro Angin', 'Denny Caknan');
+    final pl = AetheriaPlaylist(
+      id: 'PL_test_01',
+      title: 'Campursari Favorit',
+      trackCount: 1,
+      updatedAt: 1700000001000,
+      tracks: [t1],
+    );
+
+    db.upsertPlaylist(pl);
+    db.setPlaylistKeepOffline('PL_test_01', true);
+
+    final keepList = db.getKeepOfflinePlaylists();
+    expect(keepList.length, 1);
+    expect(keepList.first.tracks.first.title, 'Negoro Angin');
+  });
+
+  test('Lyrics cache, translation cache, and manual offset persist', () {
+    final t1 = sampleTrack('vid004', 'Yoru ni Kakeru', 'YOASOBI');
+    db.upsertTrack(t1);
+
+    final lyrics = SyncedLyrics(
+      trackId: 'vid004',
+      provider: 'netease',
+      syncType: LyricsSyncType.word,
+      lines: const [
+        LyricLine(
+          index: 0,
+          startTimeMs: 12400,
+          endTimeMs: 16200,
+          text: '夜に駆ける',
+          romanized: 'yoru ni kakeru',
+        ),
+      ],
+      fetchedAt: 1700000002000,
+    );
+
+    db.saveLyricsCache(lyrics);
+    db.saveLyricsTranslation(
+      trackId: 'vid004',
+      targetLang: 'id',
+      translatedLines: const ['Berlari menuju malam'],
+      engine: 'nmt_default',
+    );
+    db.updateLyricsOffset('vid004', 200);
+
+    final loaded = db.getCachedLyrics('vid004', targetLang: 'id');
+    expect(loaded, isNotNull);
+    expect(loaded!.offsetMs, 200);
+    expect(loaded.lines.first.romanized, 'yoru ni kakeru');
+    expect(loaded.lines.first.translation, 'Berlari menuju malam');
+  });
+
+  test('Download queue and settings roundtrip', () {
+    final s = const UserSettings(
+      themePreference: AppThemePreference.dark,
+      translationTargetLang: 'ja',
+      downloadQuality: QualityProfile.ultra,
+      maxConcurrentDownloads: 4,
+    );
+    db.saveSettings(s);
+    final loaded = db.loadSettings();
+    expect(loaded.themePreference, AppThemePreference.dark);
+    expect(loaded.translationTargetLang, 'ja');
+    expect(loaded.downloadQuality, QualityProfile.ultra);
+    expect(loaded.maxConcurrentDownloads, 4);
+
+    final t = sampleTrack('vid005', 'Dunia Yang Indah', 'Nadin');
+    db.enqueueDownload(DownloadTask(
+      trackId: 'vid005',
+      qualityProfile: QualityProfile.high,
+      addedAt: 1000,
+      track: t,
+    ));
+    final queue = db.getDownloadQueue();
+    expect(queue.length, 1);
+    expect(queue.first.track?.title, 'Dunia Yang Indah');
+  });
+
+  test('LRU playback cache eviction removes oldest entries beyond limit', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('aetheria_lru_test');
+    try {
+      final f1 = File('${tmpDir.path}/a.audio')..writeAsBytesSync(List.filled(600, 1));
+      final f2 = File('${tmpDir.path}/b.audio')..writeAsBytesSync(List.filled(600, 2));
+
+      db.upsertPlaybackCache(trackId: 'a', filePath: f1.path, fileSizeBytes: 600);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      db.upsertPlaybackCache(trackId: 'b', filePath: f2.path, fileSizeBytes: 600);
+
+      expect(db.getTotalPlaybackCacheBytes(), 1200);
+      final freed = await db.evictPlaybackCacheIfNeeded(800);
+      expect(freed, 600);
+      expect(db.getTotalPlaybackCacheBytes(), 600);
+      expect(f1.existsSync(), isFalse);
+      expect(f2.existsSync(), isTrue);
+    } finally {
+      await tmpDir.delete(recursive: true);
+    }
+  });
+
+  test('Email progress link saves and restores playback position, likes, and lyrics offsets', () async {
+    final innerTube = InnerTubeClient(credentialStore: CredentialStore());
+    final engine = AetheriaAudioEngine(db: db, innerTube: innerTube);
+    final sync = ProgressSyncService(db: db, audioEngine: engine);
+
+    final track = sampleTrack('prog001', 'Pelangi', 'Hivi').copyWith(isLiked: true);
+    db.upsertTrack(track);
+    db.setTrackLiked(track.id, true);
+    db.updateLyricsOffset(track.id, -3500);
+    engine.restoreSavedPlaybackState(track: track, positionMs: 84000, queue: [track]);
+
+    final linked = await sync.linkAndSyncEmail(
+      'Pendengar@Example.com',
+      displayName: 'Budi',
+    );
+    expect(linked.restored, isFalse);
+    expect(db.getLinkedEmail(), 'pendengar@example.com');
+    expect(sync.current.lastTrackTitle, 'Pelangi');
+    expect(sync.current.lastPositionMs, 84000);
+
+    // Unlink, reset active state, then re-link same email to verify full restore
+    await sync.unlinkEmail();
+    expect(db.getLinkedEmail(), isNull);
+    final freshEngine = AetheriaAudioEngine(db: db, innerTube: innerTube);
+    final freshSync = ProgressSyncService(db: db, audioEngine: freshEngine);
+
+    final restored = await freshSync.linkAndSyncEmail('pendengar@example.com');
+    expect(restored.restored, isTrue);
+    expect(freshEngine.current.currentTrack?.id, 'prog001');
+    expect(freshEngine.current.position.inMilliseconds, 84000);
+    expect(db.getAllLyricsOffsets()['prog001'], -3500);
+
+    await sync.dispose();
+    await freshSync.dispose();
+    await engine.dispose();
+    await freshEngine.dispose();
+  });
+}

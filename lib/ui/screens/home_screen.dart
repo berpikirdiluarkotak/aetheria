@@ -1,0 +1,692 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/track.dart';
+import '../../core/models/ytm_models.dart';
+import '../../core/utils/time_formatter.dart';
+import '../../providers/app_providers.dart';
+import '../widgets/liquid_glass_surface.dart';
+import '../widgets/spring_pressable.dart';
+import '../widgets/state_views.dart';
+import 'detail_screen.dart';
+
+class HomeScreen extends ConsumerWidget {
+  final double bottomContentPadding;
+
+  const HomeScreen({super.key, this.bottomContentPadding = 160});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final homeAsync = ref.watch(homeFeedProvider);
+    final selectedMood =
+        ref.watch(homeFeedProvider.notifier).selectedMoodTitle;
+    final offline = ref.watch(effectiveOfflineProvider);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final width = MediaQuery.sizeOf(context).width;
+
+    return RefreshIndicator(
+      onRefresh: () => ref.read(homeFeedProvider.notifier).refresh(),
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (offline)
+                    OfflineModeBanner(
+                      onOpenDownloads: () => ref
+                          .read(navigationProvider.notifier)
+                          .selectTab(AppNavDestination.library),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                TimeFormatter.timeGreeting(),
+                                style: theme.textTheme.displaySmall,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Kurasi audio & video siap putar',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (homeAsync.hasValue &&
+                            homeAsync.value!.shelves.isNotEmpty) ...[
+                          SpringPressable(
+                            semanticLabel: 'Acak Andalan Kamu',
+                            focusRadius: BorderRadius.circular(14),
+                            onPressed: () {
+                              final shelves = homeAsync.value!.shelves;
+                              final playable = shelves
+                                  .expand((s) => s.items)
+                                  .where((i) => i.isPlayable)
+                                  .map((i) => i.toTrack())
+                                  .toList()
+                                ..shuffle();
+                              if (playable.isNotEmpty) {
+                                ref.read(audioEngineProvider).playTrack(
+                                      playable.first,
+                                      queue: playable,
+                                    );
+                              }
+                            },
+                            child: LiquidGlassSurface(
+                              borderRadius: 14,
+                              blurSigma: 18,
+                              isElevated: false,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.shuffle_rounded,
+                                    size: 18,
+                                    color: theme.colorScheme.onSurface,
+                                  ),
+                                  if (width >= 520) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Acak',
+                                      style: theme.textTheme.labelMedium,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        SpringPressable(
+                          semanticLabel: 'Jelajah Tangga Lagu & Rilis Baru',
+                          focusRadius: BorderRadius.circular(14),
+                          onPressed: () => ref
+                              .read(navigationProvider.notifier)
+                              .selectTab(AppNavDestination.explore),
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: LiquidGlassSurface(
+                              borderRadius: 14,
+                              blurSigma: 18,
+                              isElevated: false,
+                              child: Icon(
+                                Icons.explore_outlined,
+                                size: 20,
+                                color: theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          homeAsync.when(
+            loading: () => const SliverFillRemaining(
+              child: AetheriaLoadingState(
+                message: 'Menyinkronkan beranda YouTube Music...',
+              ),
+            ),
+            error: (err, _) => SliverFillRemaining(
+              child: AetheriaErrorState(
+                title: 'Beranda belum dapat dimuat',
+                detail: err.toString(),
+                onRetry: () => ref.read(homeFeedProvider.notifier).refresh(),
+              ),
+            ),
+            data: (feed) {
+              if (feed.shelves.isEmpty) {
+                return SliverFillRemaining(
+                  child: AetheriaEmptyState(
+                    icon: Icons.music_note_rounded,
+                    title: offline
+                        ? 'Belum Ada Musik Offline'
+                        : 'Katalog Masih Kosong',
+                    description: offline
+                        ? 'Unduh lagu saat online agar tetap muncul dan bisa diputar tanpa internet.'
+                        : 'Cari lagu favorit Anda atau hubungkan akun YouTube Music.',
+                    actionLabel: 'Buka Pencarian',
+                    onAction: () => ref
+                        .read(navigationProvider.notifier)
+                        .selectTab(AppNavDestination.search),
+                  ),
+                );
+              }
+
+              final spotlightItem = feed.shelves
+                  .expand((s) => s.items)
+                  .cast<YtmItem?>()
+                  .firstWhere((i) => i != null && i.isPlayable, orElse: () => null);
+              final spotlightSiblings = spotlightItem != null
+                  ? feed.shelves
+                      .firstWhere((s) => s.items.contains(spotlightItem))
+                      .items
+                  : const <YtmItem>[];
+
+              return SliverList.list(
+                children: [
+                  if (feed.moods.isNotEmpty)
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: feed.moods.length,
+                        separatorBuilder: (c, i) => const SizedBox(width: 8),
+                        itemBuilder: (context, idx) {
+                          final chip = feed.moods[idx];
+                          final active =
+                              selectedMood == chip.title || chip.isSelected;
+                          return SpringPressable(
+                            semanticLabel: 'Suasana ${chip.title}',
+                            focusRadius: BorderRadius.circular(14),
+                            onPressed: () => ref
+                                .read(homeFeedProvider.notifier)
+                                .selectMood(chip),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                color: active
+                                    ? theme.colorScheme.primary
+                                    : (isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.black.withValues(alpha: 0.05)),
+                                border: Border.all(
+                                  color: active
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.outlineVariant
+                                          .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Text(
+                                chip.title,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: active
+                                      ? Colors.white
+                                      : theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+
+                  // Editorial Asymmetric Spotlight Card (Signature Aetheria Hierarchy)
+                  if (spotlightItem != null)
+                    _HomeSpotlightBanner(
+                      item: spotlightItem,
+                      onPlay: () => _handleItemTap(
+                        context,
+                        ref,
+                        spotlightItem,
+                        spotlightSiblings,
+                      ),
+                      onDownload: () {
+                        final track = spotlightItem.toTrack();
+                        ref.read(downloadManagerProvider).enqueueTrack(track);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Mengunduh "${track.title}"...'),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                    ),
+
+                  // Shelves: Quick-Listen Strip Cards & Editorial Carousels
+                  ...feed.shelves.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final shelf = entry.value;
+                    if (idx == 0 || shelf.isQuickPicks) {
+                      return _QuickListenStripSection(
+                        shelf: shelf,
+                        viewportWidth: width,
+                        onTapItem: (item) =>
+                            _handleItemTap(context, ref, item, shelf.items),
+                      );
+                    }
+                    return _EditorialShelfSection(
+                      shelf: shelf,
+                      onTapItem: (item) =>
+                          _handleItemTap(context, ref, item, shelf.items),
+                    );
+                  }),
+                  SizedBox(height: bottomContentPadding),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleItemTap(
+    BuildContext context,
+    WidgetRef ref,
+    YtmItem item,
+    List<YtmItem> siblingItems,
+  ) {
+    if (item.isPlayable) {
+      final queue = siblingItems
+          .where((i) => i.isPlayable)
+          .map((i) => i.toTrack())
+          .toList();
+      ref.read(audioEngineProvider).playTrack(
+            item.toTrack(),
+            queue: queue,
+            populateRadioIfSingle: queue.length <= 1,
+          );
+    } else if (item.browseId != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CollectionDetailScreen(
+            browseId: item.browseId!,
+            titleHint: item.title,
+            thumbnailHint: item.thumbnailUrl,
+          ),
+        ),
+      );
+    }
+  }
+}
+
+class _HomeSpotlightBanner extends StatelessWidget {
+  final YtmItem item;
+  final VoidCallback onPlay;
+  final VoidCallback onDownload;
+
+  const _HomeSpotlightBanner({
+    required this.item,
+    required this.onPlay,
+    required this.onDownload,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 680;
+    final artSize = wide ? 112.0 : 84.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: LiquidGlassSurface(
+        borderRadius: 22,
+        blurSigma: 24,
+        padding: EdgeInsets.all(wide ? 18 : 14),
+        child: Row(
+          children: [
+            AetheriaArtworkImage(
+              url: item.thumbnailUrl,
+              size: artSize,
+              borderRadius: 16,
+              fallbackTitle: item.title,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Sorotan Pilihan',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge,
+                  ),
+                  if (item.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      item.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: onPlay,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text('Putar'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: onDownload,
+                        icon: const Icon(Icons.download_outlined, size: 17),
+                        label: const Text('Unduh'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickListenStripSection extends ConsumerWidget {
+  final YtmShelf shelf;
+  final double viewportWidth;
+  final ValueChanged<YtmItem> onTapItem;
+
+  const _QuickListenStripSection({
+    required this.shelf,
+    required this.viewportWidth,
+    required this.onTapItem,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final playback = ref.watch(playbackProvider);
+    final queue = ref.watch(downloadQueueProvider).asData?.value ?? const [];
+    final cols = viewportWidth >= 1060 ? 3 : (viewportWidth >= 660 ? 2 : 1);
+    final displayItems = shelf.items.take(cols == 1 ? 6 : cols * 4).toList();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  shelf.title == 'Rekomendasi' ? 'Andalan kamu' : shelf.title,
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              Text(
+                '${displayItems.length} item',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: displayItems.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 12,
+              mainAxisExtent: 70,
+            ),
+            itemBuilder: (context, idx) {
+              final item = displayItems[idx];
+              final isPlaying =
+                  item.isPlayable && playback.currentTrack?.id == item.videoId;
+              final activeTask = item.videoId != null
+                  ? queue.where((q) => q.trackId == item.videoId).firstOrNull
+                  : null;
+              final dbTrack = item.videoId != null
+                  ? ref.read(databaseProvider).getTrack(item.videoId!)
+                  : null;
+              final isOffline = dbTrack?.isOfflineAvailable ?? false;
+
+              return SpringPressable(
+                semanticLabel: item.title,
+                focusRadius: BorderRadius.circular(16),
+                onPressed: () => onTapItem(item),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    color: isPlaying
+                        ? theme.colorScheme.primary.withValues(alpha: 0.14)
+                        : (isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.04)),
+                    border: Border.all(
+                      color: isPlaying
+                          ? theme.colorScheme.primary.withValues(alpha: 0.45)
+                          : theme.colorScheme.outlineVariant
+                              .withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      AetheriaArtworkImage(
+                        url: item.thumbnailUrl,
+                        size: 50,
+                        borderRadius: 11,
+                        fallbackTitle: item.title,
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: isPlaying
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface,
+                              ),
+                            ),
+                            if (item.subtitle.isNotEmpty)
+                              Text(
+                                item.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (item.isPlayable)
+                        if (activeTask != null &&
+                            activeTask.state == DownloadState.downloading)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8),
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        else
+                          IconButton(
+                            tooltip: isOffline ? 'Simpan file' : 'Unduh lagu',
+                            icon: Icon(
+                              isOffline
+                                  ? Icons.offline_pin_rounded
+                                  : Icons.download_outlined,
+                              size: 18,
+                              color: isOffline
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            onPressed: () {
+                              final t = item.toTrack();
+                              ref.read(downloadManagerProvider).enqueueTrack(t);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Mengunduh "${t.title}"...'),
+                                  duration: const Duration(seconds: 2),
+                                ),
+                              );
+                            },
+                          ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EditorialShelfSection extends StatelessWidget {
+  final YtmShelf shelf;
+  final ValueChanged<YtmItem> onTapItem;
+
+  const _EditorialShelfSection({
+    required this.shelf,
+    required this.onTapItem,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (shelf.strapline != null)
+                  Text(
+                    shelf.strapline!,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                Text(shelf.title, style: theme.textTheme.titleLarge),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 222,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              scrollDirection: Axis.horizontal,
+              itemCount: shelf.items.length,
+              separatorBuilder: (c, i) => const SizedBox(width: 14),
+              itemBuilder: (context, idx) {
+                final item = shelf.items[idx];
+                return SizedBox(
+                  width: 162,
+                  child: SpringPressable(
+                    semanticLabel: '${item.title} ${item.subtitle}',
+                    focusRadius: BorderRadius.circular(18),
+                    onPressed: () => onTapItem(item),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : Colors.black.withValues(alpha: 0.035),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant
+                              .withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Stack(
+                            children: [
+                              AetheriaArtworkImage(
+                                url: item.thumbnailUrl,
+                                size: 142,
+                                borderRadius:
+                                    item.kind == YtmItemKind.artist ? 71 : 12,
+                                fallbackTitle: item.title,
+                              ),
+                              if (item.isPlayable)
+                                Positioned(
+                                  right: 6,
+                                  bottom: 6,
+                                  child: Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Colors.black.withValues(alpha: 0.65),
+                                    ),
+                                    child: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyLarge
+                                ?.copyWith(fontSize: 13.5),
+                          ),
+                          if (item.subtitle.isNotEmpty)
+                            Text(
+                              item.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
