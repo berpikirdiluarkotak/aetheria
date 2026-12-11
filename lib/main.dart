@@ -86,6 +86,13 @@ Future<void> _bootServices({
   required DesktopAndDisplayIntegration desktopIntegration,
 }) async {
   try {
+    await desktopIntegration
+        .initialize(minimizeToTray: settings.minimizeToTray as bool)
+        .timeout(const Duration(seconds: 3));
+  } catch (e) {
+    debugPrint('Desktop integration init warning: $e');
+  }
+  try {
     await glassController.initialize().timeout(const Duration(seconds: 3));
   } catch (e) {
     debugPrint('Glass shader init skipped: $e');
@@ -117,12 +124,5 @@ Future<void> _bootServices({
     unawaited(downloadManager.syncKeepOfflinePlaylists());
   } catch (e) {
     debugPrint('Download manager init warning: $e');
-  }
-  try {
-    await desktopIntegration
-        .initialize(minimizeToTray: settings.minimizeToTray as bool)
-        .timeout(const Duration(seconds: 3));
-  } catch (e) {
-    debugPrint('Desktop integration init warning: $e');
   }
 }

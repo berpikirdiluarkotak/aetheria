@@ -17,6 +17,7 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
 
   bool _isMiniPlayerMode = false;
   bool _minimizeToTray = true;
+  bool _trayIconReady = false;
   bool _initialized = false;
 
   DesktopAndDisplayIntegration({
@@ -45,7 +46,6 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       windowManager.addListener(this);
-      await windowManager.setPreventClose(_minimizeToTray);
 
       const windowOptions = WindowOptions(
         size: Size(1280, 800),
@@ -61,6 +61,9 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
     } catch (_) {}
 
     await _initTray();
+    try {
+      await windowManager.setPreventClose(_minimizeToTray && _trayIconReady);
+    } catch (_) {}
     await _initHotkeys();
   }
 
@@ -68,7 +71,7 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
     _minimizeToTray = value;
     if (PlatformCapabilities.isDesktop) {
       try {
-        await windowManager.setPreventClose(value);
+        await windowManager.setPreventClose(value && _trayIconReady);
       } catch (_) {}
     }
   }
@@ -115,6 +118,10 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
   Future<void> _initTray() async {
     try {
       trayManager.addListener(this);
+      if (PlatformCapabilities.isWindows) {
+        await trayManager.setIcon('assets/images/app_icon.ico');
+        _trayIconReady = true;
+      }
       await trayManager.setToolTip(AppConstants.appName);
       final menu = Menu(
         items: [
@@ -148,9 +155,10 @@ class DesktopAndDisplayIntegration with WindowListener, TrayListener {
 
   @override
   void onWindowClose() async {
-    if (_minimizeToTray && PlatformCapabilities.isDesktop) {
+    if (_minimizeToTray && _trayIconReady && PlatformCapabilities.isDesktop) {
       await windowManager.hide();
     } else {
+      await windowManager.setPreventClose(false);
       await windowManager.destroy();
     }
   }

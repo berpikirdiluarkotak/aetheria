@@ -31,6 +31,8 @@ class LyricsScreen extends ConsumerStatefulWidget {
 class _LyricsScreenState extends ConsumerState<LyricsScreen> {
   final ScrollController _scrollController = ScrollController();
   final Map<int, GlobalKey> _lineKeys = {};
+  String? _boundTrackId;
+  int _boundLyricsHash = 0;
   int _lastActiveIdx = -1;
   bool _userScrolling = false;
   bool _syncMode = false;
@@ -185,6 +187,14 @@ class _LyricsScreenState extends ConsumerState<LyricsScreen> {
                   onAction: () =>
                       ref.read(activeLyricsProvider.notifier).refreshLyrics(),
                 );
+              }
+
+              if (track.id != _boundTrackId ||
+                  identityHashCode(lyrics) != _boundLyricsHash) {
+                _boundTrackId = track.id;
+                _boundLyricsHash = identityHashCode(lyrics);
+                _lineKeys.clear();
+                _lastActiveIdx = -1;
               }
 
               final posMs = playback.position.inMilliseconds;
