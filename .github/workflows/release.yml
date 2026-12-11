@@ -2,7 +2,6 @@ name: Aetheria Multi-Platform CI/CD
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -15,10 +14,11 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.50.1"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
-  verify_and_build_android_linux_web:
-    name: Test + Build Android, Linux (.deb/.tar.gz) & Web PWA
+  build_android_web:
+    name: Test + Build Android (.apk/.aab) & Web PWA
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +30,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libepoxy-dev libsqlite3-dev sqlite3 libsecret-1-dev libayatana-appindicator3-dev libkeybinder-3.0-dev libdbus-1-dev dpkg-dev zip
+          cache: false
       - name: Analyze & Test
         run: |
           flutter pub get
@@ -45,23 +41,46 @@ jobs:
           flutter build apk --release --split-per-abi
           flutter build apk --release
           flutter build appbundle --release
-          mkdir -p dist_upload/android
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_upload/android/Aetheria-v1.0.0-android-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_upload/android/Aetheria-v1.0.0-android-armeabi-v7a.apk
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist_upload/android/Aetheria-v1.0.0-android-x86_64.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_upload/android/Aetheria-v1.0.0-android-universal.apk
-          cp build/app/outputs/bundle/release/app-release.aab dist_upload/android/Aetheria-v1.0.0-android-playstore.aab
+          mkdir -p dist_android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_android/Aetheria-v1.0.0-android-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_android/Aetheria-v1.0.0-android-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist_android/Aetheria-v1.0.0-android-x86_64.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_android/Aetheria-v1.0.0-android-universal.apk
+          cp build/app/outputs/bundle/release/app-release.aab dist_android/Aetheria-v1.0.0-android-playstore.aab
       - name: Build Web PWA Bundle
         run: |
           flutter build web --release
-          mkdir -p dist_upload/web
-          (cd build/web && zip -r ../../dist_upload/web/Aetheria-v1.0.0-web-pwa.zip .)
+          mkdir -p dist_web
+          (cd build/web && zip -r ../../dist_web/Aetheria-v1.0.0-web-pwa.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aetheria-android-web
+          path: |
+            dist_android/*
+            dist_web/*
+
+  build_linux:
+    name: Build Linux (.deb & .tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev mpv libepoxy-dev libsqlite3-dev sqlite3 libsecret-1-dev libayatana-appindicator3-dev libkeybinder-3.0-dev libdbus-1-dev libmimalloc-dev dpkg-dev
       - name: Build Linux Release & Package .deb / .tar.gz
         run: |
+          flutter pub get
           flutter build linux --release
-          mkdir -p dist_upload/linux staging/DEBIAN staging/opt/aetheria staging/usr/share/applications staging/usr/bin
+          mkdir -p dist_linux staging/DEBIAN staging/opt/aetheria staging/usr/share/applications staging/usr/bin
           cp -r build/linux/x64/release/bundle/* staging/opt/aetheria/
           chmod +x staging/opt/aetheria/aetheria
+          chmod 0755 staging/DEBIAN
           ln -s /opt/aetheria/aetheria staging/usr/bin/aetheria
           printf '%s\n' \
             'Package: aetheria' \
@@ -82,12 +101,12 @@ jobs:
             'Type=Application' \
             'Categories=AudioVideo;Audio;Music;Player;' \
             > staging/usr/share/applications/aetheria.desktop
-          dpkg-deb --build staging dist_upload/linux/Aetheria-v1.0.0-linux-x64.deb
-          tar -czf dist_upload/linux/Aetheria-v1.0.0-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+          dpkg-deb --build staging dist_linux/Aetheria-v1.0.0-linux-x64.deb
+          tar -czf dist_linux/Aetheria-v1.0.0-linux-x64.tar.gz -C build/linux/x64/release/bundle .
       - uses: actions/upload-artifact@v4
         with:
-          name: aetheria-android-linux-web
-          path: dist_upload/**
+          name: aetheria-linux-x64
+          path: dist_linux/*
 
   build_windows:
     name: Build Windows (x64) + Inno Setup Installer
@@ -99,7 +118,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          cache: false
       - name: Build Windows Release
         run: |
           flutter pub get
@@ -109,7 +128,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/windows/Aetheria-v1.0.0-windows-x64-portable.zip" -Force
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $iscc = if ($cmd) { $cmd.Source } else { $null }
           if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
@@ -118,6 +138,7 @@ jobs:
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           & $iscc packaging/windows/aetheria.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: aetheria-windows-x64
@@ -132,7 +153,7 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          cache: false
       - name: Build macOS & Package DMG
         run: |
           flutter pub get
@@ -156,7 +177,7 @@ jobs:
 
   publish_release_artifacts:
     name: Publish GitHub Release (on tag push v*)
-    needs: [verify_and_build_android_linux_web, build_windows, build_macos_ios]
+    needs: [build_android_web, build_linux, build_windows, build_macos_ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
