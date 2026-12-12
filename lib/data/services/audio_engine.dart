@@ -135,6 +135,9 @@ class AetheriaAudioEngine {
   final Set<String> _cachingTrackIds = {};
   int _playEpoch = 0;
   int _silentRetryCount = 0;
+  int? _recoveringErrorEpoch;
+  bool _afUnsupportedOnPlatform = false;
+  bool _openedFromPlaybackCache = false;
   bool _prebufferedNext = false;
   bool _crossfadingOut = false;
   String? _openedMediaTrackId;
@@ -155,8 +158,22 @@ class AetheriaAudioEngine {
   VideoController? get videoController => _videoController;
   DateTime? get sleepTimerEndsAt => _sleepTimerEndsAt;
 
+  VideoController? ensureVideoController() {
+    final player = _player;
+    if (player == null) return _videoController;
+    return _videoController ??= VideoController(player);
+  }
+
   Future<void> initialize(UserSettings settings) {
-    return _initFuture ??= _doInitialize(settings);
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _doInitialize(settings).whenComplete(() {
+      if (_player == null) {
+        _initFuture = null;
+      }
+    });
+    _initFuture = future;
+    return future;
   }
 
   Future<void> _doInitialize(UserSettings settings) async {
@@ -170,7 +187,9 @@ class AetheriaAudioEngine {
         ),
       );
       _player = player;
-      _videoController = VideoController(player);
+      if (_snapshot.displayMode == MediaDisplayMode.video) {
+        _videoController ??= VideoController(player);
+      }
       _wirePlayerStreams(player);
 
       try {
@@ -189,6 +208,9 @@ class AetheriaAudioEngine {
   void _wirePlayerStreams(Player player) {
     _subs.add(player.stream.playing.listen((playing) {
       if (_snapshot.lifecycle == PlaybackLifecycle.resolvingStream) return;
+      if (!playing && _snapshot.lifecycle == PlaybackLifecycle.buffering) {
+        return;
+      }
       if (playing) {
         _bufferingDebounceTimer?.cancel();
       }
@@ -408,6 +430,8 @@ class AetheriaAudioEngine {
     final epoch = ++_playEpoch;
     _prebufferedNext = false;
     _crossfadingOut = false;
+    _openedFromPlaybackCache = false;
+    _recoveringErrorEpoch = null;
     _bufferingDebounceTimer?.cancel();
     _webLoadCancelToken?.cancel('superseded');
     _webLoadCancelToken = CancelToken();
@@ -415,12 +439,18 @@ class AetheriaAudioEngine {
     final track = db.getTrack(_snapshot.queue[index].id) ?? _snapshot.queue[index];
     db.upsertTrack(track);
 
+    final effectiveStart = (track.duration > Duration.zero &&
+            startPosition >= track.duration - const Duration(seconds: 2))
+        ? Duration.zero
+        : startPosition;
+
     _emit(_snapshot.copyWith(
       currentIndex: index,
       currentTrack: track,
       lifecycle: PlaybackLifecycle.resolvingStream,
-      position: startPosition,
+      position: effectiveStart,
       duration: track.duration,
+      qualityBadge: track.qualityBadgeLabel,
       clearError: true,
     ));
     _syncOsMetadata(track);
@@ -441,13 +471,16 @@ class AetheriaAudioEngine {
         mediaUri = offlineUri;
         qualityBadge = track.qualityBadgeLabel;
       } else {
-        // 2. Check Smart Playback Cache
-        final cachedPath = _snapshot.displayMode == MediaDisplayMode.audio
-            ? db.getPlaybackCachePath(track.id)
-            : null;
+        // 2. Check Smart Playback Cache (bypassed when forceRefresh retries after error)
+        final cachedPath =
+            (!forceRefresh && _snapshot.displayMode == MediaDisplayMode.audio)
+                ? db.getPlaybackCachePath(track.id)
+                : null;
         if (cachedPath != null && localFileExistsSync(cachedPath)) {
           mediaUri = localFileUriString(cachedPath);
-          qualityBadge = 'Cached · ${(track.audioCodec ?? 'Opus').toUpperCase()}';
+          _openedFromPlaybackCache = true;
+          qualityBadge =
+              'Cache · ${(track.audioCodec ?? 'Opus').toUpperCase()} · ${track.audioBitrate ?? 160} kbps';
         } else if (_settings.offlineMode) {
           throw StateError(
             'Lagu belum diunduh. Matikan Offline Mode untuk streaming.',
@@ -529,23 +562,26 @@ class AetheriaAudioEngine {
       if (player == null) {
         throw StateError('Audio player gagal diinisialisasi');
       }
+      if (_snapshot.displayMode == MediaDisplayMode.video) {
+        ensureVideoController();
+      }
       await player.open(
         Media(
           mediaUri,
-          start: startPosition,
+          start: effectiveStart,
           httpHeaders: streamHeaders.isEmpty ? null : streamHeaders,
         ),
         play: true,
       );
       if (epoch != _playEpoch) return;
       _openedMediaTrackId = track.id;
-      if (kIsWeb && startPosition > Duration.zero) {
+      if (kIsWeb && effectiveStart > Duration.zero) {
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 220),
             () {
               if (epoch == _playEpoch) {
-                player.seek(startPosition);
+                player.seek(effectiveStart);
               }
             },
           ),
@@ -567,8 +603,58 @@ class AetheriaAudioEngine {
   }
 
   Future<void> _handlePlayerError(String error) async {
+    final lower = error.toLowerCase();
+    final isFilterError = lower.contains('audio filter initialized failed') ||
+        lower.contains('option af:') ||
+        lower.contains('no such filter') ||
+        lower.contains('lavfi');
+
+    final currentEpoch = _playEpoch;
     final track = _snapshot.currentTrack;
-    if (track == null || track.isOfflineAvailable || _settings.offlineMode) {
+
+    if (isFilterError) {
+      _afUnsupportedOnPlatform = true;
+      final player = _player;
+      if (player != null) {
+        try {
+          await applyNativeMpvProperty(player, 'af', '');
+        } catch (_) {}
+      }
+      if (track != null &&
+          _recoveringErrorEpoch != currentEpoch &&
+          _silentRetryCount < AppConstants.streamRefreshMaxRetries) {
+        _recoveringErrorEpoch = currentEpoch;
+        _silentRetryCount++;
+        await _loadAndPlayIndex(
+          _snapshot.currentIndex,
+          startPosition: _snapshot.position,
+          forceRefresh: false,
+        );
+      }
+      return;
+    }
+
+    if (track == null || _recoveringErrorEpoch == currentEpoch) {
+      return;
+    }
+
+    if (_openedFromPlaybackCache) {
+      db.deletePlaybackCache(track.id);
+      _openedFromPlaybackCache = false;
+      if (!_settings.offlineMode &&
+          _silentRetryCount < AppConstants.streamRefreshMaxRetries) {
+        _recoveringErrorEpoch = currentEpoch;
+        _silentRetryCount++;
+        await _loadAndPlayIndex(
+          _snapshot.currentIndex,
+          startPosition: _snapshot.position,
+          forceRefresh: true,
+        );
+        return;
+      }
+    }
+
+    if (track.isOfflineAvailable || _settings.offlineMode) {
       _emit(_snapshot.copyWith(
         lifecycle: PlaybackLifecycle.error,
         errorMessage: error,
@@ -578,6 +664,7 @@ class AetheriaAudioEngine {
 
     // PRD 11.2: Silent HTTP 403 / expired stream recovery (max 2 attempts)
     if (_silentRetryCount < AppConstants.streamRefreshMaxRetries) {
+      _recoveringErrorEpoch = currentEpoch;
       _silentRetryCount++;
       final resumeAt = _snapshot.position;
       await _loadAndPlayIndex(
@@ -799,6 +886,9 @@ class AetheriaAudioEngine {
 
   Future<void> setDisplayMode(MediaDisplayMode mode) async {
     if (_snapshot.displayMode == mode) return;
+    if (mode == MediaDisplayMode.video) {
+      ensureVideoController();
+    }
     final resumePos = _snapshot.position;
     _emit(_snapshot.copyWith(displayMode: mode));
     if (_snapshot.currentTrack != null) {
@@ -940,19 +1030,21 @@ class AetheriaAudioEngine {
 
   Future<void> applyAudioProcessing(UserSettings settings) async {
     _settings = settings;
-    final filter = settings.equalizerEnabled
-        ? settings.effectiveEqPreset.toMpvAudioFilter(
-            spatialCrossfeed: settings.spatialAudioEnabled,
-            loudnessNorm: settings.loudnessNormalization,
-          )
-        : (settings.spatialAudioEnabled || settings.loudnessNormalization
-            ? settings.effectiveEqPreset
-                .copyWith(gainsDb: List.filled(10, 0.0))
-                .toMpvAudioFilter(
-                  spatialCrossfeed: settings.spatialAudioEnabled,
-                  loudnessNorm: settings.loudnessNormalization,
-                )
-            : '');
+    final filter = _afUnsupportedOnPlatform
+        ? ''
+        : (settings.equalizerEnabled
+            ? settings.effectiveEqPreset.toMpvAudioFilter(
+                spatialCrossfeed: settings.spatialAudioEnabled,
+                loudnessNorm: settings.loudnessNormalization,
+              )
+            : (settings.spatialAudioEnabled
+                ? settings.effectiveEqPreset
+                    .copyWith(gainsDb: List.filled(10, 0.0))
+                    .toMpvAudioFilter(
+                      spatialCrossfeed: true,
+                      loudnessNorm: false,
+                    )
+                : ''));
     try {
       final player = _player;
       if (player != null) {

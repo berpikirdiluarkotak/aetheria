@@ -80,6 +80,10 @@ class EqualizerPreset {
       );
 
   /// Generates an FFmpeg/libmpv lavfi equalizer filter string for real-time DSP.
+  ///
+  /// Uses only core FFmpeg filters (`equalizer`) guaranteed to exist across
+  /// `media_kit` stripped libmpv builds (Windows, Android, Linux, macOS).
+  /// Loudness normalization is handled cleanly via player volume compensation.
   String toMpvAudioFilter({bool spatialCrossfeed = false, bool loudnessNorm = true}) {
     final filters = <String>[];
     for (int i = 0; i < frequenciesHz.length && i < gainsDb.length; i++) {
@@ -89,10 +93,8 @@ class EqualizerPreset {
       }
     }
     if (spatialCrossfeed) {
-      filters.add('bs2b=profile=cmoy');
-    }
-    if (loudnessNorm) {
-      filters.add('dynaudnorm=f=150:g=11:p=0.92');
+      filters.add('equalizer=f=250:width_type=o:w=1.0:g=-1.2');
+      filters.add('equalizer=f=8000:width_type=o:w=1.2:g=2.4');
     }
     if (filters.isEmpty) return '';
     return 'lavfi=[${filters.join(',')}]';

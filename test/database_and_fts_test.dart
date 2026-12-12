@@ -243,4 +243,57 @@ void main() {
       await tmpDir.delete(recursive: true);
     }
   });
+
+  test('EqualizerPreset filter never emits unsupported dynaudnorm/bs2b and cache guard evicts tiny/deleted entries', () async {
+    const settings = UserSettings();
+    expect(settings.loudnessNormalization, isTrue);
+    final flatFilter = settings.effectiveEqPreset.toMpvAudioFilter(
+      spatialCrossfeed: false,
+      loudnessNorm: true,
+    );
+    expect(flatFilter, '');
+
+    final eqFilter = settings.effectiveEqPreset
+        .copyWith(gainsDb: [4.0, 2.0, 0, 0, 0, 0, 0, 0, 0, 3.0])
+        .toMpvAudioFilter(spatialCrossfeed: true, loudnessNorm: true);
+    expect(eqFilter, startsWith('lavfi=['));
+    expect(eqFilter, isNot(contains('dynaudnorm')));
+    expect(eqFilter, isNot(contains('bs2b')));
+    expect(eqFilter, contains('equalizer='));
+
+    final tmpDir = await Directory.systemTemp.createTemp('aetheria_cache_guard_');
+    try {
+      final tinyFile = File('${tmpDir.path}/tiny.audio');
+      await tinyFile.writeAsBytes(List.filled(128, 1));
+      final validFile = File('${tmpDir.path}/valid.audio');
+      await validFile.writeAsBytes(List.filled(8192, 2));
+
+      final t1 = sampleTrack('cache_tiny', 'Tiny Track', 'Artist A');
+      final t2 = sampleTrack('cache_valid', 'Valid Track', 'Artist B');
+      db.upsertTrack(t1);
+      db.upsertTrack(t2);
+
+      db.upsertPlaybackCache(
+        trackId: t1.id,
+        filePath: tinyFile.path,
+        fileSizeBytes: 128,
+      );
+      expect(db.getPlaybackCachePath(t1.id), isNull);
+      expect(tinyFile.existsSync(), isFalse);
+
+      db.upsertPlaybackCache(
+        trackId: t2.id,
+        filePath: validFile.path,
+        fileSizeBytes: 8192,
+      );
+      expect(db.getPlaybackCachePath(t2.id), validFile.path);
+      db.deletePlaybackCache(t2.id);
+      expect(db.getPlaybackCachePath(t2.id), isNull);
+      expect(validFile.existsSync(), isFalse);
+    } finally {
+      if (tmpDir.existsSync()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
+  });
 }

@@ -445,6 +445,8 @@ class AetheriaDatabase {
 
   String? getPlaybackCachePath(String trackId) => null;
 
+  void deletePlaybackCache(String trackId) {}
+
   void upsertPlaybackCache({
     required String trackId,
     required String filePath,

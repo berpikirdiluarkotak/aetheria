@@ -106,7 +106,7 @@ Future<({String path, int size})?> downloadStreamToCache({
     final file = File(tmpPath);
     if (await file.exists()) {
       final size = await file.length();
-      if (size > 0) {
+      if (size >= 4096) {
         await file.rename(outPath);
         return (path: outPath, size: size);
       }

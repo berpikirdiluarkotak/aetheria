@@ -798,15 +798,36 @@ class AetheriaDatabase {
     );
     if (rows.isEmpty) return null;
     final path = rows.first['file_path'] as String;
-    if (File(path).existsSync()) {
+    final file = File(path);
+    if (file.existsSync() && file.lengthSync() >= 4096) {
       db.execute(
         'UPDATE playback_cache SET last_accessed_at = ? WHERE track_id = ?',
         [DateTime.now().millisecondsSinceEpoch, trackId],
       );
       return path;
     }
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } catch (_) {}
     db.execute('DELETE FROM playback_cache WHERE track_id = ?', [trackId]);
     return null;
+  }
+
+  void deletePlaybackCache(String trackId) {
+    final rows = db.select(
+      'SELECT file_path FROM playback_cache WHERE track_id = ?',
+      [trackId],
+    );
+    db.execute('DELETE FROM playback_cache WHERE track_id = ?', [trackId]);
+    for (final row in rows) {
+      final path = row['file_path'] as String?;
+      if (path != null && path.isNotEmpty) {
+        try {
+          final f = File(path);
+          if (f.existsSync()) f.deleteSync();
+        } catch (_) {}
+      }
+    }
   }
 
   void upsertPlaybackCache({
