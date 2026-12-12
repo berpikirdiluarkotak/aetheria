@@ -300,6 +300,38 @@ class TrackTile extends ConsumerWidget {
                     Navigator.pop(ctx);
                   },
                 ),
+              ListTile(
+                leading: const Icon(Icons.audio_file_outlined),
+                title: const Text('Download File MP3 (.mp3)'),
+                subtitle: const Text('Simpan MP3 ke folder Downloads'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('Menyiapkan file MP3 "${track.title}"...'),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                  try {
+                    final exported = await dm.exportTrackAsMp3(track);
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          exported != null
+                              ? 'File MP3 tersimpan: $exported'
+                              : 'Mengunduh & mengonversi "${track.title}" ke MP3...',
+                        ),
+                        duration: const Duration(seconds: 3),
+                      ),
+                    );
+                  } catch (e) {
+                    messenger.showSnackBar(
+                      SnackBar(content: Text('Gagal ekspor MP3: $e')),
+                    );
+                  }
+                },
+              ),
             ],
           ),
         );

@@ -411,6 +411,60 @@ class _NowPlayingCoreColumn extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 SpringPressable(
+                  semanticLabel: 'Download File MP3',
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Menyiapkan file MP3 "${effectiveTrack.title}"...',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                    try {
+                      final exported = await dm.exportTrackAsMp3(effectiveTrack);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            exported != null
+                                ? 'MP3 tersimpan: $exported'
+                                : 'Mengunduh & mengonversi "${effectiveTrack.title}" ke MP3...',
+                          ),
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    } catch (e) {
+                      messenger.showSnackBar(
+                        SnackBar(content: Text('Gagal ekspor MP3: $e')),
+                      );
+                    }
+                  },
+                  child: SizedBox(
+                    width: 48,
+                    height: 42,
+                    child: LiquidGlassSurface(
+                      borderRadius: 14,
+                      blurSigma: 16,
+                      isElevated: false,
+                      child: Center(
+                        child: Text(
+                          'MP3',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                            color: (effectiveTrack.audioCodec ?? '').toLowerCase() == 'mp3'
+                                ? theme.colorScheme.primary
+                                : fg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SpringPressable(
                   semanticLabel: 'Menu lainnya',
                   onPressed: () => AudioEqualizerSheet.show(context),
                   child: SizedBox(

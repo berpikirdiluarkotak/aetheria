@@ -12,6 +12,7 @@ import '../../core/models/track.dart';
 import '../../core/models/user_settings.dart';
 import '../../core/utils/color_palette_extractor.dart';
 import '../../core/utils/local_file_helper.dart';
+import '../../core/utils/mp3_exporter.dart';
 import '../../core/utils/web_proxy_uri.dart';
 import '../database/aetheria_database.dart';
 import 'innertube_client.dart';
@@ -46,6 +47,8 @@ class DownloadManager {
       StreamController<String>.broadcast();
   final StreamController<Track> _completedTrackController =
       StreamController<Track>.broadcast();
+  final StreamController<({Track track, String path})> _mp3ExportController =
+      StreamController<({Track track, String path})>.broadcast();
 
   UserSettings _settings = const UserSettings();
   final Map<String, CancelToken> _activeCancels = {};
@@ -69,6 +72,8 @@ class DownloadManager {
   Stream<List<DownloadTask>> get queueStream => _queueController.stream;
   Stream<String> get warningStream => _warningController.stream;
   Stream<Track> get completedTrackStream => _completedTrackController.stream;
+  Stream<({Track track, String path})> get mp3ExportStream =>
+      _mp3ExportController.stream;
   bool get isPausedForWifi => _pausedForWifi;
 
   List<DownloadTask> get currentQueue => db.getDownloadQueue();
@@ -121,6 +126,10 @@ class DownloadManager {
     bool triggerBrowserSave = true,
   }) async {
     if (track.isOfflineAvailable && localFileExistsSync(track.localAudioPath)) {
+      if (quality == QualityProfile.mp3) {
+        unawaited(exportTrackAsMp3(track));
+        return;
+      }
       if (kIsWeb && triggerBrowserSave) {
         final ext = (track.audioCodec ?? 'opus').toLowerCase() == 'opus'
             ? 'webm'
@@ -165,6 +174,81 @@ class DownloadManager {
     ));
     _emitQueue();
     unawaited(_processQueue());
+  }
+
+  /// Exports an offline track immediately to `.mp3` in Downloads, or queues an
+  /// online download + MP3 conversion if not downloaded yet.
+  Future<String?> exportTrackAsMp3(Track track) async {
+    final current = db.getTrack(track.id) ?? track;
+    if (!kIsWeb &&
+        current.isOfflineAvailable &&
+        localFileExistsSync(current.localAudioPath)) {
+      final srcPath = current.localAudioPath!;
+      String? exported;
+      if (srcPath.toLowerCase().endsWith('.mp3')) {
+        exported = await exportMp3ToUserDownloads(
+          mp3FilePath: srcPath,
+          artist: current.artistDisplay,
+          title: current.title,
+          fallbackId: current.id,
+          customDownloadDir: _settings.customDownloadDir,
+        );
+      } else {
+        final trackDirPath = await resolveTrackDownloadDir(
+          customDownloadDir: _settings.customDownloadDir,
+          trackId: current.id,
+        );
+        final destMp3 = p.join(trackDirPath, 'audio.mp3');
+        final coverBytes = localFileExistsSync(current.localThumbnailPath)
+            ? await readLocalFileBytes(current.localThumbnailPath)
+            : null;
+        await convertAudioFileToMp3(
+          sourcePath: srcPath,
+          destMp3Path: destMp3,
+          title: current.title,
+          artist: current.artistDisplay,
+          album: current.albumName,
+          coverBytes: coverBytes,
+          bitrateKbps: 192,
+        );
+        if (srcPath != destMp3) {
+          await deleteLocalFileIfExists(srcPath);
+        }
+        final mp3Bytes = await readLocalFileBytes(destMp3);
+        db.updateTrackDownload(
+          trackId: current.id,
+          state: DownloadState.completed,
+          localAudioPath: destMp3,
+          localThumbnailPath: current.localThumbnailPath,
+          audioCodec: 'mp3',
+          audioBitrate: 192,
+          fileSizeBytes: mp3Bytes?.length ?? current.fileSizeBytes,
+        );
+        exported = await exportMp3ToUserDownloads(
+          mp3FilePath: destMp3,
+          artist: current.artistDisplay,
+          title: current.title,
+          fallbackId: current.id,
+          customDownloadDir: _settings.customDownloadDir,
+        );
+        final refreshed = db.getTrack(current.id);
+        if (refreshed != null && !_completedTrackController.isClosed) {
+          _completedTrackController.add(refreshed);
+        }
+      }
+      if (!_mp3ExportController.isClosed) {
+        _mp3ExportController.add((track: current, path: exported));
+      }
+      return exported;
+    }
+
+    await enqueueTrack(
+      current.copyWith(downloadState: DownloadState.none),
+      quality: QualityProfile.mp3,
+      priority: 1,
+      triggerBrowserSave: true,
+    );
+    return null;
   }
 
   Future<void> enqueuePlaylist(AetheriaPlaylist playlist) async {
@@ -309,6 +393,7 @@ class DownloadManager {
       );
       if (cancelToken.isCancelled) return;
 
+      final wantMp3 = task.qualityProfile.isMp3;
       final isOpus = streamInfo.codec.toLowerCase() == 'opus';
       final ext = kIsWeb
           ? (isOpus ? 'webm' : 'm4a')
@@ -317,43 +402,104 @@ class DownloadManager {
       String audioPath;
       int finalSize;
       String? localCoverPath;
+      Uint8List? coverBytes;
+
+      // Fetch cover art first so MP3 ID3 tags include high-res artwork
+      if (!kIsWeb && track.thumbnailUrl.isNotEmpty) {
+        try {
+          final hiResUrl = InnerTubeClient.upgradeThumbnailUrl(
+            track.thumbnailUrl,
+            size: 1080,
+          );
+          final coverResp = await _dio.get<List<int>>(
+            hiResUrl,
+            cancelToken: cancelToken,
+            options: Options(responseType: ResponseType.bytes),
+          );
+          if (coverResp.data != null && coverResp.data!.isNotEmpty) {
+            coverBytes = Uint8List.fromList(coverResp.data!);
+            final savedCover = await saveBytesToAppSupport(
+              subDir: p.join('offline_library', 'tracks', track.id),
+              fileName: 'cover.jpg',
+              bytes: coverBytes,
+            );
+            localCoverPath = savedCover?.path;
+            final palette =
+                await ColorPaletteExtractor.extractFromBytes(coverBytes);
+            db.updateTrackPalette(track.id, palette);
+          }
+        } catch (_) {}
+      } else if (localFileExistsSync(track.localThumbnailPath)) {
+        coverBytes = await readLocalFileBytes(track.localThumbnailPath);
+        localCoverPath = track.localThumbnailPath;
+      }
 
       if (kIsWeb) {
-        final safeTitle = '${track.artistDisplay} - ${track.title}'
-            .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
-            .trim();
-        final webResult = await downloadWebTrackOffline(
-          dio: _dio,
-          url: resolveWebSafeUrl(streamInfo.audioUrl),
-          trackId: track.id,
-          fileName: '${safeTitle.isEmpty ? track.id : safeTitle}.$ext',
-          mimeType: isOpus ? 'audio/webm' : 'audio/mp4',
-          cancelToken: cancelToken,
-          onProgress: (downloaded, totalBytes) {
-            db.updateDownloadProgress(
-              trackId: track.id,
-              bytesDownloaded: downloaded,
-              totalBytes: totalBytes > 0
-                  ? totalBytes
-                  : (streamInfo.contentLength ?? 0),
-            );
-            _emitQueue();
-          },
-          triggerBrowserSave: true,
-        );
-        if (cancelToken.isCancelled) return;
-        audioPath = webResult.audioPath;
-        finalSize = webResult.fileSize;
+        if (wantMp3) {
+          final webMp3 = await downloadAndExportWebMp3(
+            dio: _dio,
+            url: resolveWebSafeUrl(streamInfo.audioUrl),
+            trackId: track.id,
+            title: track.title,
+            artist: track.artistDisplay,
+            album: track.albumName,
+            coverBytes: coverBytes,
+            cancelToken: cancelToken,
+            bitrateKbps: 192,
+            onProgress: (downloaded, totalBytes) {
+              db.updateDownloadProgress(
+                trackId: track.id,
+                bytesDownloaded: downloaded,
+                totalBytes: totalBytes > 0
+                    ? totalBytes
+                    : (streamInfo.contentLength ?? 0),
+              );
+              _emitQueue();
+            },
+          );
+          if (cancelToken.isCancelled) return;
+          audioPath = webMp3.audioPath;
+          finalSize = webMp3.fileSize;
+          if (!_mp3ExportController.isClosed) {
+            _mp3ExportController.add((track: track, path: webMp3.exportedPath));
+          }
+        } else {
+          final safeTitle = '${track.artistDisplay} - ${track.title}'
+              .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
+              .trim();
+          final webResult = await downloadWebTrackOffline(
+            dio: _dio,
+            url: resolveWebSafeUrl(streamInfo.audioUrl),
+            trackId: track.id,
+            fileName: '${safeTitle.isEmpty ? track.id : safeTitle}.$ext',
+            mimeType: isOpus ? 'audio/webm' : 'audio/mp4',
+            cancelToken: cancelToken,
+            onProgress: (downloaded, totalBytes) {
+              db.updateDownloadProgress(
+                trackId: track.id,
+                bytesDownloaded: downloaded,
+                totalBytes: totalBytes > 0
+                    ? totalBytes
+                    : (streamInfo.contentLength ?? 0),
+              );
+              _emitQueue();
+            },
+            triggerBrowserSave: true,
+          );
+          if (cancelToken.isCancelled) return;
+          audioPath = webResult.audioPath;
+          finalSize = webResult.fileSize;
+        }
       } else {
         final trackDirPath = await resolveTrackDownloadDir(
           customDownloadDir: _settings.customDownloadDir,
           trackId: track.id,
         );
-        audioPath = p.join(trackDirPath, 'audio.$ext');
+        final rawPath = p.join(trackDirPath, wantMp3 ? 'source.$ext' : 'audio.$ext');
         final dlResult = await downloadFileWithRangeResume(
           dio: _dio,
           url: streamInfo.audioUrl,
-          audioPath: audioPath,
+          audioPath: rawPath,
           cancelToken: cancelToken,
           initialTotalBytes: streamInfo.contentLength ?? 0,
           httpHeaders: streamInfo.httpHeaders,
@@ -367,33 +513,34 @@ class DownloadManager {
           },
         );
         if (cancelToken.isCancelled) return;
-        finalSize = dlResult.fileSize;
 
-        // 2. High-res Cover Art (1080x1080) + 3. Color Palette Extraction
-        if (track.thumbnailUrl.isNotEmpty) {
-          try {
-            final hiResUrl = InnerTubeClient.upgradeThumbnailUrl(
-              track.thumbnailUrl,
-              size: 1080,
-            );
-            final coverResp = await _dio.get<List<int>>(
-              hiResUrl,
-              cancelToken: cancelToken,
-              options: Options(responseType: ResponseType.bytes),
-            );
-            if (coverResp.data != null && coverResp.data!.isNotEmpty) {
-              final bytes = Uint8List.fromList(coverResp.data!);
-              final savedCover = await saveBytesToAppSupport(
-                subDir: p.join('offline_library', 'tracks', track.id),
-                fileName: 'cover.jpg',
-                bytes: bytes,
-              );
-              localCoverPath = savedCover?.path;
-              final palette =
-                  await ColorPaletteExtractor.extractFromBytes(bytes);
-              db.updateTrackPalette(track.id, palette);
-            }
-          } catch (_) {}
+        if (wantMp3) {
+          audioPath = p.join(trackDirPath, 'audio.mp3');
+          await convertAudioFileToMp3(
+            sourcePath: rawPath,
+            destMp3Path: audioPath,
+            title: track.title,
+            artist: track.artistDisplay,
+            album: track.albumName,
+            coverBytes: coverBytes,
+            bitrateKbps: 192,
+          );
+          await deleteLocalFileIfExists(rawPath);
+          final mp3Bytes = await readLocalFileBytes(audioPath);
+          finalSize = mp3Bytes?.length ?? dlResult.fileSize;
+          final exportedPath = await exportMp3ToUserDownloads(
+            mp3FilePath: audioPath,
+            artist: track.artistDisplay,
+            title: track.title,
+            fallbackId: track.id,
+            customDownloadDir: _settings.customDownloadDir,
+          );
+          if (!_mp3ExportController.isClosed) {
+            _mp3ExportController.add((track: track, path: exportedPath));
+          }
+        } else {
+          audioPath = rawPath;
+          finalSize = dlResult.fileSize;
         }
       }
 
@@ -418,8 +565,8 @@ class DownloadManager {
         state: DownloadState.completed,
         localAudioPath: audioPath,
         localThumbnailPath: localCoverPath,
-        audioCodec: streamInfo.codec.toLowerCase(),
-        audioBitrate: streamInfo.bitrateKbps,
+        audioCodec: wantMp3 ? 'mp3' : streamInfo.codec.toLowerCase(),
+        audioBitrate: wantMp3 ? 192 : streamInfo.bitrateKbps,
         fileSizeBytes: finalSize,
       );
       db.removeDownloadTask(track.id);
@@ -485,5 +632,6 @@ class DownloadManager {
     await _queueController.close();
     await _warningController.close();
     await _completedTrackController.close();
+    await _mp3ExportController.close();
   }
 }

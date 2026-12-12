@@ -1,10 +1,13 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aetheria/core/models/download_task.dart';
 import 'package:aetheria/core/models/lyrics_model.dart';
 import 'package:aetheria/core/models/playlist.dart';
 import 'package:aetheria/core/models/track.dart';
 import 'package:aetheria/core/models/user_settings.dart';
+import 'package:aetheria/core/utils/mp3_exporter.dart';
+import 'package:aetheria/core/utils/mp3_id3_helper.dart';
 import 'package:aetheria/data/database/aetheria_database.dart';
 import 'package:aetheria/data/secure/credential_store.dart';
 import 'package:aetheria/data/services/audio_engine.dart';
@@ -295,5 +298,50 @@ void main() {
         await tmpDir.delete(recursive: true);
       }
     }
+  });
+
+  test('QualityProfile.mp3 roundtrips and pure-Dart MP3 encoder + ID3v2.3 tagger produce valid MP3', () {
+    expect(QualityProfile.fromKey('mp3'), QualityProfile.mp3);
+    expect(QualityProfile.mp3.isMp3, isTrue);
+    final parsed = UserSettings.fromJson(
+      const UserSettings(downloadQuality: QualityProfile.mp3).toJson(),
+    );
+    expect(parsed.downloadQuality, QualityProfile.mp3);
+
+    // Build valid minimal 0.25s stereo PCM16 WAV (44100 Hz)
+    const frames = 11025;
+    final dataLen = frames * 4;
+    final wav = ByteData(44 + dataLen);
+    wav.setUint32(0, 0x52494646, Endian.big); // RIFF
+    wav.setUint32(4, 36 + dataLen, Endian.little);
+    wav.setUint32(8, 0x57415645, Endian.big); // WAVE
+    wav.setUint32(12, 0x666d7420, Endian.big); // fmt 
+    wav.setUint32(16, 16, Endian.little);
+    wav.setUint16(20, 1, Endian.little); // PCM
+    wav.setUint16(22, 2, Endian.little); // Stereo
+    wav.setUint32(24, 44100, Endian.little);
+    wav.setUint32(28, 44100 * 4, Endian.little);
+    wav.setUint16(32, 4, Endian.little);
+    wav.setUint16(34, 16, Endian.little);
+    wav.setUint32(36, 0x64617461, Endian.big); // data
+    wav.setUint32(40, dataLen, Endian.little);
+    for (int i = 0; i < frames; i++) {
+      final sample = ((i % 90) * 300) - 13500;
+      wav.setInt16(44 + i * 4, sample, Endian.little);
+      wav.setInt16(46 + i * 4, -sample, Endian.little);
+    }
+
+    final rawMp3 = encodeWavBytesToMp3(wav.buffer.asUint8List(), bitrateKbps: 192);
+    expect(rawMp3.length, greaterThan(1024));
+
+    final tagged = prependId3v2TagIfNeeded(
+      rawMp3,
+      title: 'Aurora Drift',
+      artist: 'Aetheria Ensemble',
+      album: 'Starter Pack',
+    );
+    expect(tagged.sublist(0, 3), [0x49, 0x44, 0x33]); // ID3
+    expect(tagged.length, greaterThan(rawMp3.length));
+    expect(sanitizeMp3FileName('A/B:C', 'Title?', 'id1'), 'A_B_C - Title_.mp3');
   });
 }

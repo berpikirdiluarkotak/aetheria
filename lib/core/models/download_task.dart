@@ -4,7 +4,8 @@ enum QualityProfile {
   low('low', 'Hemat Data', 'Opus 64 kbps', 64),
   normal('normal', 'Standar', 'Opus 128 kbps', 128),
   high('high', 'Tinggi', 'Opus 160 kbps', 160),
-  ultra('ultra', 'Maksimal', 'AAC 256 kbps', 256);
+  ultra('ultra', 'Maksimal', 'AAC 256 kbps', 256),
+  mp3('mp3', 'File MP3', 'MP3 192 kbps (.mp3)', 192);
 
   final String key;
   final String label;
@@ -17,6 +18,8 @@ enum QualityProfile {
     this.codecDescription,
     this.targetBitrateKbps,
   );
+
+  bool get isMp3 => this == QualityProfile.mp3;
 
   static QualityProfile fromKey(String? key) => QualityProfile.values.firstWhere(
         (e) => e.key == key,

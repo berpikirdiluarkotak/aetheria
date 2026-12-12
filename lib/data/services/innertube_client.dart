@@ -545,6 +545,13 @@ class InnerTubeClient {
             if (quality == QualityProfile.ultra) {
               return b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond);
             }
+            if (quality == QualityProfile.mp3) {
+              final aScore = (aIsOpus ? 500000 : 0) +
+                  (a.bitrate.bitsPerSecond - 192000).abs();
+              final bScore = (bIsOpus ? 500000 : 0) +
+                  (b.bitrate.bitsPerSecond - 192000).abs();
+              return aScore.compareTo(bScore);
+            }
             final targetBps = quality.targetBitrateKbps * 1000;
             final aDiff = (a.bitrate.bitsPerSecond - targetBps).abs() +
                 (aIsOpus ? 0 : 12000);
@@ -737,6 +744,12 @@ class InnerTubeClient {
         QualityProfile.high => (itag == 251 ? -1000 : (kbps - 160).abs()),
         QualityProfile.ultra =>
           (itag == 141 ? -2000 : (itag == 251 ? -1000 : (256 - kbps).abs())),
+        QualityProfile.mp3 =>
+          (itag == 140 || itag == 141
+              ? -2500 + (192 - kbps).abs()
+              : ((f['mimeType'] as String? ?? '').toLowerCase().contains('mp4')
+                  ? -1500
+                  : (192 - kbps).abs())),
       };
     }
 
