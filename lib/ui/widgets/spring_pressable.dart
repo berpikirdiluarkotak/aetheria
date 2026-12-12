@@ -185,7 +185,8 @@ class AetheriaArtworkImage extends StatelessWidget {
         );
 
     final localImgProvider = localFileImageProvider(localPath);
-    final resolvedUrl = url != null && url!.isNotEmpty
+    final isAssetUrl = url != null && url!.startsWith('asset:');
+    final resolvedUrl = (url != null && url!.isNotEmpty && !isAssetUrl)
         ? resolveWebSafeUrl(url!)
         : null;
 
@@ -202,19 +203,27 @@ class AetheriaArtworkImage extends StatelessWidget {
                 fit: BoxFit.cover,
                 errorBuilder: (c, e, s) => fallback(),
               )
-            : resolvedUrl != null
-                ? Image.network(
-                    resolvedUrl,
+            : isAssetUrl
+                ? Image.asset(
+                    url!.substring(6),
                     width: size,
                     height: size,
                     fit: BoxFit.cover,
                     errorBuilder: (c, e, s) => fallback(),
-                    frameBuilder: (context, child, frame, wasSync) {
-                      if (wasSync || frame != null) return child;
-                      return fallback();
-                    },
                   )
-                : fallback(),
+                : resolvedUrl != null
+                    ? Image.network(
+                        resolvedUrl,
+                        width: size,
+                        height: size,
+                        fit: BoxFit.cover,
+                        errorBuilder: (c, e, s) => fallback(),
+                        frameBuilder: (context, child, frame, wasSync) {
+                          if (wasSync || frame != null) return child;
+                          return fallback();
+                        },
+                      )
+                    : fallback(),
       ),
     );
   }

@@ -1,7 +1,7 @@
 name: aetheria
 description: "Aetheria: Cross-platform Apple Liquid Glass music streaming & offline player synced with YouTube Music."
 publish_to: 'none'
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.14.0
@@ -67,6 +67,7 @@ flutter:
   assets:
     - assets/fonts/
     - assets/images/
+    - assets/starter_tracks/
 
   shaders:
     - shaders/liquid_mesh.frag

@@ -681,6 +681,11 @@ class AetheriaDatabase {
     db.execute('DELETE FROM app_settings WHERE key = ?', [key]);
   }
 
+  String? getAppFlag(String key) => _loadAppSetting('flag_$key');
+
+  void setAppFlag(String key, String value) =>
+      _saveAppSetting('flag_$key', value);
+
   String? getLinkedEmail() => _loadAppSetting('linked_email');
 
   void setLinkedEmail(String? email) {

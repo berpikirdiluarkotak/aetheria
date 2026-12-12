@@ -29,6 +29,7 @@ class UserSettings {
   final String translationTargetLang;
   final TranslationBackend translationBackend;
   final bool offlineMode;
+  final bool autoPreloadHomeTracks;
   final String? customDownloadDir;
   final bool minimizeToTray;
   final String globalPlayPauseHotkey;
@@ -54,6 +55,7 @@ class UserSettings {
     this.translationTargetLang = 'id',
     this.translationBackend = TranslationBackend.nmtDefault,
     this.offlineMode = false,
+    this.autoPreloadHomeTracks = true,
     this.customDownloadDir,
     this.minimizeToTray = true,
     this.globalPlayPauseHotkey = 'Ctrl+Alt+Space',
@@ -94,6 +96,7 @@ class UserSettings {
     String? translationTargetLang,
     TranslationBackend? translationBackend,
     bool? offlineMode,
+    bool? autoPreloadHomeTracks,
     String? customDownloadDir,
     bool? minimizeToTray,
     String? globalPlayPauseHotkey,
@@ -122,6 +125,8 @@ class UserSettings {
             translationTargetLang ?? this.translationTargetLang,
         translationBackend: translationBackend ?? this.translationBackend,
         offlineMode: offlineMode ?? this.offlineMode,
+        autoPreloadHomeTracks:
+            autoPreloadHomeTracks ?? this.autoPreloadHomeTracks,
         customDownloadDir: customDownloadDir ?? this.customDownloadDir,
         minimizeToTray: minimizeToTray ?? this.minimizeToTray,
         globalPlayPauseHotkey:
@@ -149,6 +154,7 @@ class UserSettings {
         'translationTargetLang': translationTargetLang,
         'translationBackend': translationBackend.name,
         'offlineMode': offlineMode,
+        'autoPreloadHomeTracks': autoPreloadHomeTracks,
         'customDownloadDir': customDownloadDir,
         'minimizeToTray': minimizeToTray,
         'globalPlayPauseHotkey': globalPlayPauseHotkey,
@@ -191,6 +197,8 @@ class UserSettings {
           orElse: () => TranslationBackend.nmtDefault,
         ),
         offlineMode: (json['offlineMode'] as bool?) ?? false,
+        autoPreloadHomeTracks:
+            (json['autoPreloadHomeTracks'] as bool?) ?? true,
         customDownloadDir: json['customDownloadDir'] as String?,
         minimizeToTray: (json['minimizeToTray'] as bool?) ?? true,
         globalPlayPauseHotkey:

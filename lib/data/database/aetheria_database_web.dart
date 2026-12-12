@@ -453,6 +453,20 @@ class AetheriaDatabase {
 
   int getTotalPlaybackCacheBytes() => 0;
 
+  String? getAppFlag(String key) {
+    try {
+      return web.window.localStorage.getItem('aetheria_flag_$key');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void setAppFlag(String key, String value) {
+    try {
+      web.window.localStorage.setItem('aetheria_flag_$key', value);
+    } catch (_) {}
+  }
+
   int getTotalOfflineDownloadsBytes() => _tracks.values
       .where((t) => t.downloadState == DownloadState.completed)
       .fold<int>(0, (sum, t) => sum + t.fileSizeBytes);

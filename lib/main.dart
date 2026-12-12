@@ -13,6 +13,7 @@ import 'data/services/download_manager.dart';
 import 'data/services/innertube_client.dart';
 import 'data/services/lyrics_engine.dart';
 import 'data/services/progress_sync_service.dart';
+import 'data/services/starter_music_seeder.dart';
 import 'data/services/translation_engine.dart';
 import 'providers/app_providers.dart';
 import 'ui/theme/liquid_glass_controller.dart';
@@ -31,6 +32,12 @@ Future<void> main() async {
   );
 
   final db = await AetheriaDatabase.open();
+  try {
+    await StarterMusicSeeder.seedIfNeeded(db)
+        .timeout(const Duration(seconds: 4));
+  } catch (e) {
+    debugPrint('Starter music seeding skipped: $e');
+  }
   final settings = db.loadSettings();
   final credentialStore = CredentialStore();
   final innerTube = InnerTubeClient(credentialStore: credentialStore);

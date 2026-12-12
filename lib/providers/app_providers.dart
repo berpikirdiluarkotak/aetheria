@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/download_task.dart';
@@ -17,6 +18,7 @@ import '../data/services/download_manager.dart';
 import '../data/services/innertube_client.dart';
 import '../data/services/lyrics_engine.dart';
 import '../data/services/progress_sync_service.dart';
+import '../data/services/starter_music_seeder.dart';
 import '../data/services/translation_engine.dart';
 
 // ==================== CORE SINGLETON PROVIDERS ====================
@@ -283,6 +285,8 @@ final authProvider = NotifierProvider<AuthNotifier, AuthState>(AuthNotifier.new)
 class HomeFeedNotifier extends AsyncNotifier<YtmHomeFeed> {
   String? _selectedMoodTitle;
   String? get selectedMoodTitle => _selectedMoodTitle;
+  bool _autoPreloadScheduled = false;
+  final Set<String> _prewarmedStreamIds = {};
 
   @override
   Future<YtmHomeFeed> build() async {
@@ -290,7 +294,83 @@ class HomeFeedNotifier extends AsyncNotifier<YtmHomeFeed> {
     if (offline) {
       return _offlineHomeFallback();
     }
-    return ref.read(innerTubeProvider).fetchHomeFeed();
+    try {
+      final feed = await ref.read(innerTubeProvider).fetchHomeFeed();
+      unawaited(_scheduleAutoPreload(feed));
+      return feed;
+    } catch (e) {
+      final fallback = _offlineHomeFallback();
+      if (fallback.shelves.isNotEmpty) {
+        return fallback;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _scheduleAutoPreload(YtmHomeFeed feed) async {
+    if (ref.read(effectiveOfflineProvider)) return;
+    final settings = ref.read(settingsProvider);
+    final innerTube = ref.read(innerTubeProvider);
+    final dm = ref.read(downloadManagerProvider);
+    final db = ref.read(databaseProvider);
+
+    final playable = <YtmItem>[];
+    final seen = <String>{};
+    for (final shelf in feed.shelves) {
+      for (final item in shelf.items) {
+        final vid = item.videoId;
+        if (item.isPlayable && vid != null && vid.isNotEmpty && seen.add(vid)) {
+          playable.add(item);
+        }
+      }
+    }
+    if (playable.isEmpty) return;
+
+    // 1. Pre-warm stream metadata for the top 3 online tracks so first tap starts fast.
+    for (final item in playable.take(3)) {
+      final vid = item.videoId!;
+      if (_prewarmedStreamIds.contains(vid)) continue;
+      _prewarmedStreamIds.add(vid);
+      unawaited(
+        innerTube
+            .resolveStream(vid, quality: settings.streamQuality)
+            .catchError((_) => YtmStreamInfo(
+                  trackId: vid,
+                  audioUrl: '',
+                  codec: 'Opus',
+                  bitrateKbps: 160,
+                  itag: 251,
+                  expiresAt: DateTime.now(),
+                )),
+      );
+    }
+
+    // 2. Automatically download up to 5 featured Home Feed tracks for instant offline playback.
+    if (!kIsWeb && settings.autoPreloadHomeTracks && !_autoPreloadScheduled) {
+      _autoPreloadScheduled = true;
+      const targetOfflineHomeCount = 5;
+      final existingDownloadedYtm = db
+          .getDownloadedTracks()
+          .where((t) => !StarterMusicSeeder.isStarterTrack(t.id))
+          .length;
+      final needed = targetOfflineHomeCount - existingDownloadedYtm;
+      if (needed <= 0) return;
+
+      int queued = 0;
+      for (final item in playable) {
+        if (queued >= needed) break;
+        final existing = db.getTrack(item.videoId!);
+        if (existing != null && existing.isOfflineAvailable) continue;
+        queued++;
+        unawaited(
+          dm.enqueueTrack(
+            item.toTrack(),
+            priority: 10 - queued,
+            triggerBrowserSave: false,
+          ),
+        );
+      }
+    }
   }
 
   Future<void> selectMood(YtmMoodChip chip) async {
@@ -318,7 +398,9 @@ class HomeFeedNotifier extends AsyncNotifier<YtmHomeFeed> {
       if (ref.read(effectiveOfflineProvider)) {
         return _offlineHomeFallback();
       }
-      return ref.read(innerTubeProvider).fetchHomeFeed();
+      final feed = await ref.read(innerTubeProvider).fetchHomeFeed();
+      unawaited(_scheduleAutoPreload(feed));
+      return feed;
     });
   }
 

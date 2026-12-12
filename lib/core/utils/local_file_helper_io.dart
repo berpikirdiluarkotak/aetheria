@@ -21,6 +21,13 @@ Future<String?> resolveOfflinePlaybackUri(String? localAudioPath) async {
   return Uri.file(localAudioPath!).toString();
 }
 
+Future<String?> seedWebOfflineAsset({
+  required String trackId,
+  required Uint8List bytes,
+  required String mimeType,
+}) async =>
+    null;
+
 Future<String?> preloadWebPlaybackBlobUrl({
   required Dio dio,
   required String url,
@@ -65,8 +72,11 @@ Future<({String path, int size})?> saveBytesToAppSupport({
   required String subDir,
   required String fileName,
   required Uint8List bytes,
+  String? overrideBaseDir,
 }) async {
-  final baseDir = await getApplicationSupportDirectory();
+  final baseDir = overrideBaseDir != null
+      ? Directory(overrideBaseDir)
+      : await getApplicationSupportDirectory();
   final dir = Directory(p.join(baseDir.path, subDir));
   if (!await dir.exists()) await dir.create(recursive: true);
   final outPath = p.join(dir.path, fileName);

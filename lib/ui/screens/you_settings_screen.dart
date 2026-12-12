@@ -275,6 +275,16 @@ class YouSettingsScreen extends ConsumerWidget {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
+            title: const Text('Unduh Otomatis Lagu Utama Offline'),
+            subtitle: const Text(
+              'Simpan otomatis 5 lagu pilihan Beranda agar langsung berputar tanpa menunggu loading',
+            ),
+            value: settings.autoPreloadHomeTracks,
+            onChanged: (v) =>
+                notifier.update((u) => u.copyWith(autoPreloadHomeTracks: v)),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
             title: const Text('Unduh Hanya Melalui Wi-Fi'),
             value: settings.downloadOverWifiOnly,
             onChanged: (v) =>

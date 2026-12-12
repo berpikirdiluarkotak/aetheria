@@ -59,6 +59,36 @@ Future<String?> resolveOfflinePlaybackUri(String? localAudioPath) async {
   return objUrl;
 }
 
+Future<String?> seedWebOfflineAsset({
+  required String trackId,
+  required Uint8List bytes,
+  required String mimeType,
+}) async {
+  _webMemoryAudio[trackId] = (bytes: bytes, mimeType: mimeType);
+  final prevUrl = _webObjectUrls.remove(trackId);
+  if (prevUrl != null) {
+    try {
+      web.URL.revokeObjectURL(prevUrl);
+    } catch (_) {}
+  }
+  try {
+    final blob = web.Blob(
+      <JSUint8Array>[bytes.toJS].toJS,
+      web.BlobPropertyBag(type: mimeType),
+    );
+    final cache = await web.window.caches.open(_webCacheName).toDart;
+    final cachedResp = web.Response(
+      blob,
+      web.ResponseInit(
+        status: 200,
+        headers: {'Content-Type': mimeType}.jsify()! as web.HeadersInit,
+      ),
+    );
+    await cache.put('/offline-audio/$trackId'.toJS, cachedResp).toDart;
+  } catch (_) {}
+  return '$_webAudioPrefix$trackId';
+}
+
 /// Preloads audio bytes into an in-memory browser Blob URL so HTML5 playback never
 /// pauses or re-buffers on mid-track HTTP range boundaries.
 Future<String?> preloadWebPlaybackBlobUrl({
@@ -132,6 +162,7 @@ Future<({String path, int size})?> saveBytesToAppSupport({
   required String subDir,
   required String fileName,
   required Uint8List bytes,
+  String? overrideBaseDir,
 }) async =>
     null;
 

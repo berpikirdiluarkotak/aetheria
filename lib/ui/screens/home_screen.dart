@@ -18,6 +18,8 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final homeAsync = ref.watch(homeFeedProvider);
+    final libAsync = ref.watch(libraryDataProvider);
+    final downloadedTracks = libAsync.asData?.value.downloadedTracks ?? const <Track>[];
     final selectedMood =
         ref.watch(homeFeedProvider.notifier).selectedMoodTitle;
     final offline = ref.watch(effectiveOfflineProvider);
@@ -140,18 +142,54 @@ class HomeScreen extends ConsumerWidget {
           ),
 
           homeAsync.when(
-            loading: () => const SliverFillRemaining(
-              child: AetheriaLoadingState(
-                message: 'Menyinkronkan beranda YouTube Music...',
-              ),
-            ),
-            error: (err, _) => SliverFillRemaining(
-              child: AetheriaErrorState(
-                title: 'Beranda belum dapat dimuat',
-                detail: err.toString(),
-                onRetry: () => ref.read(homeFeedProvider.notifier).refresh(),
-              ),
-            ),
+            loading: () => downloadedTracks.isNotEmpty
+                ? SliverList.list(
+                    children: [
+                      _OfflineInstantStrip(
+                        tracks: downloadedTracks,
+                        viewportWidth: width,
+                        isSyncingRemote: !offline,
+                        onTapTrack: (track) => ref
+                            .read(audioEngineProvider)
+                            .playTrack(
+                              track,
+                              queue: downloadedTracks,
+                              populateRadioIfSingle: false,
+                            ),
+                      ),
+                      SizedBox(height: bottomContentPadding),
+                    ],
+                  )
+                : const SliverFillRemaining(
+                    child: AetheriaLoadingState(
+                      message: 'Menyinkronkan beranda YouTube Music...',
+                    ),
+                  ),
+            error: (err, _) => downloadedTracks.isNotEmpty
+                ? SliverList.list(
+                    children: [
+                      _OfflineInstantStrip(
+                        tracks: downloadedTracks,
+                        viewportWidth: width,
+                        isSyncingRemote: false,
+                        onTapTrack: (track) => ref
+                            .read(audioEngineProvider)
+                            .playTrack(
+                              track,
+                              queue: downloadedTracks,
+                              populateRadioIfSingle: false,
+                            ),
+                      ),
+                      SizedBox(height: bottomContentPadding),
+                    ],
+                  )
+                : SliverFillRemaining(
+                    child: AetheriaErrorState(
+                      title: 'Beranda belum dapat dimuat',
+                      detail: err.toString(),
+                      onRetry: () => ref.read(homeFeedProvider.notifier).refresh(),
+                    ),
+                  ),
             data: (feed) {
               if (feed.shelves.isEmpty) {
                 return SliverFillRemaining(
@@ -183,6 +221,21 @@ class HomeScreen extends ConsumerWidget {
 
               return SliverList.list(
                 children: [
+                  if (!offline &&
+                      downloadedTracks.isNotEmpty &&
+                      !feed.shelves.any((s) => s.title == 'Andalan Offline'))
+                    _OfflineInstantStrip(
+                      tracks: downloadedTracks,
+                      viewportWidth: width,
+                      isSyncingRemote: false,
+                      onTapTrack: (track) => ref
+                          .read(audioEngineProvider)
+                          .playTrack(
+                            track,
+                            queue: downloadedTracks,
+                            populateRadioIfSingle: false,
+                          ),
+                    ),
                   if (feed.moods.isNotEmpty)
                     SizedBox(
                       height: 44,
@@ -315,6 +368,141 @@ class HomeScreen extends ConsumerWidget {
         ),
       );
     }
+  }
+}
+
+class _OfflineInstantStrip extends StatelessWidget {
+  final List<Track> tracks;
+  final double viewportWidth;
+  final bool isSyncingRemote;
+  final ValueChanged<Track> onTapTrack;
+
+  const _OfflineInstantStrip({
+    required this.tracks,
+    required this.viewportWidth,
+    required this.isSyncingRemote,
+    required this.onTapTrack,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardWidth = viewportWidth >= 700 ? 228.0 : 196.0;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.offline_pin_rounded,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'Putar Instan Offline (${tracks.length})',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                if (isSyncingRemote) ...[
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Sinkronisasi...',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 76,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              scrollDirection: Axis.horizontal,
+              itemCount: tracks.length,
+              separatorBuilder: (c, i) => const SizedBox(width: 10),
+              itemBuilder: (context, idx) {
+                final t = tracks[idx];
+                return SizedBox(
+                  width: cardWidth,
+                  child: SpringPressable(
+                    semanticLabel: 'Putar instan ${t.title}',
+                    focusRadius: BorderRadius.circular(16),
+                    onPressed: () => onTapTrack(t),
+                    child: LiquidGlassSurface(
+                      borderRadius: 16,
+                      blurSigma: 18,
+                      isElevated: false,
+                      padding: const EdgeInsets.all(8),
+                      child: Row(
+                        children: [
+                          AetheriaArtworkImage(
+                            url: t.thumbnailUrl,
+                            localPath: t.localThumbnailPath,
+                            size: 56,
+                            borderRadius: 12,
+                            fallbackTitle: t.title,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  t.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  t.artistDisplay,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.68)
+                                        : Colors.black.withValues(alpha: 0.62),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.play_arrow_rounded,
+                            size: 20,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -10,9 +10,12 @@ import 'package:aetheria/data/secure/credential_store.dart';
 import 'package:aetheria/data/services/audio_engine.dart';
 import 'package:aetheria/data/services/innertube_client.dart';
 import 'package:aetheria/data/services/progress_sync_service.dart';
+import 'package:aetheria/data/services/starter_music_seeder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late AetheriaDatabase db;
 
   setUp(() {
@@ -187,5 +190,57 @@ void main() {
     await freshSync.dispose();
     await engine.dispose();
     await freshEngine.dispose();
+  });
+
+  test('StarterMusicSeeder unpacks bundled offline tracks, covers, and synced lyrics idempotently', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('aetheria_starter_');
+    try {
+      final count = await StarterMusicSeeder.seedIfNeeded(
+        db,
+        overrideAppSupportDir: tmpDir.path,
+      );
+      expect(count, 5);
+      expect(db.getAppFlag('starter_pack_v1'), '1');
+
+      final offline = db.getDownloadedTracks();
+      expect(offline.length, 5);
+      for (final track in offline) {
+        expect(StarterMusicSeeder.isStarterTrack(track.id), isTrue);
+        expect(track.isOfflineAvailable, isTrue);
+        expect(track.localAudioPath, isNotNull);
+        expect(File(track.localAudioPath!).existsSync(), isTrue);
+        expect(track.localThumbnailPath, isNotNull);
+        expect(File(track.localThumbnailPath!).existsSync(), isTrue);
+        final lyrics = db.getCachedLyrics(track.id);
+        expect(lyrics, isNotNull);
+        expect(lyrics!.lines, isNotEmpty);
+      }
+
+      final playlists = db.getAllPlaylists();
+      expect(
+        playlists.any((p) =>
+            p.id == StarterMusicSeeder.starterPlaylistId &&
+            p.keepOffline &&
+            p.trackCount == 5),
+        isTrue,
+      );
+
+      // Re-running must be idempotent and seed 0 additional tracks
+      final repeat = await StarterMusicSeeder.seedIfNeeded(
+        db,
+        overrideAppSupportDir: tmpDir.path,
+      );
+      expect(repeat, 0);
+
+      // UserSettings autoPreloadHomeTracks defaults true and roundtrips
+      const def = UserSettings();
+      expect(def.autoPreloadHomeTracks, isTrue);
+      final parsed = UserSettings.fromJson(
+        def.copyWith(autoPreloadHomeTracks: false).toJson(),
+      );
+      expect(parsed.autoPreloadHomeTracks, isFalse);
+    } finally {
+      await tmpDir.delete(recursive: true);
+    }
   });
 }
