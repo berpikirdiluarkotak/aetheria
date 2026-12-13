@@ -16,6 +16,7 @@ class LiquidGlassSurface extends ConsumerWidget {
   final EdgeInsetsGeometry? padding;
   final Color? tintOverride;
   final bool isElevated;
+  final bool enableBlur;
   final VoidCallback? onTap;
 
   const LiquidGlassSurface({
@@ -26,6 +27,7 @@ class LiquidGlassSurface extends ConsumerWidget {
     this.padding,
     this.tintOverride,
     this.isElevated = true,
+    this.enableBlur = true,
     this.onTap,
   });
 
@@ -60,82 +62,94 @@ class LiquidGlassSurface extends ConsumerWidget {
         ? Padding(padding: padding!, child: child)
         : child;
 
-    if (tier == EffectiveGlassTier.lite) {
-      return Container(
-        decoration: ShapeDecoration(
-          color: baseTint,
-          shape: ContinuousRectangleBorder(
-            borderRadius: BorderRadius.circular(borderRadius * 1.45),
-            side: BorderSide(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.24)
-                  : Colors.black.withValues(alpha: 0.14),
-              width: 1.0,
+    if (tier == EffectiveGlassTier.lite || !enableBlur) {
+      return RepaintBoundary(
+        child: Container(
+          decoration: ShapeDecoration(
+            color: enableBlur
+                ? baseTint
+                : (tintOverride ??
+                    (isDark
+                        ? const Color(0xFF1F1E2A).withValues(alpha: 0.78)
+                        : Colors.white.withValues(alpha: 0.78))),
+            shape: ContinuousRectangleBorder(
+              borderRadius: BorderRadius.circular(borderRadius * 1.45),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: enableBlur ? 0.24 : 0.16)
+                    : (enableBlur
+                        ? Colors.black.withValues(alpha: 0.14)
+                        : Colors.white.withValues(alpha: 0.68)),
+                width: 1.0,
+              ),
             ),
+            shadows: shadows,
           ),
-          shadows: shadows,
+          child: content,
         ),
-        child: content,
       );
     }
 
-    final sigma = tier == EffectiveGlassTier.ultra
-        ? blurSigma
-        : (blurSigma * 0.6).clamp(8.0, 24.0);
+    final sigma = (tier == EffectiveGlassTier.ultra
+            ? blurSigma
+            : (blurSigma * 0.6))
+        .clamp(6.0, 20.0);
 
-    return Container(
-      decoration: ShapeDecoration(shape: shape, shadows: shadows),
-      child: ClipPath(
-        clipper: ShapeBorderClipper(shape: shape),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              // Shader or Gradient Specular Rim Overlay
-              Positioned.fill(
-                child: ValueListenableBuilder<Offset>(
-                  valueListenable: controller.lightPosition,
-                  builder: (context, lightPos, _) {
-                    if (tier == EffectiveGlassTier.ultra &&
-                        controller.glassProgram != null) {
-                      return CustomPaint(
-                        painter: _LiquidGlassShaderPainter(
-                          program: controller.glassProgram!,
-                          lightPos: lightPos,
-                          radius: borderRadius,
-                          isDark: isDark,
-                          tint: baseTint,
+    return RepaintBoundary(
+      child: Container(
+        decoration: ShapeDecoration(shape: shape, shadows: shadows),
+        child: ClipPath(
+          clipper: ShapeBorderClipper(shape: shape),
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                // Shader or Gradient Specular Rim Overlay
+                Positioned.fill(
+                  child: ValueListenableBuilder<Offset>(
+                    valueListenable: controller.lightPosition,
+                    builder: (context, lightPos, _) {
+                      if (tier == EffectiveGlassTier.ultra &&
+                          controller.glassProgram != null) {
+                        return CustomPaint(
+                          painter: _LiquidGlassShaderPainter(
+                            program: controller.glassProgram!,
+                            lightPos: lightPos,
+                            radius: borderRadius,
+                            isDark: isDark,
+                            tint: baseTint,
+                          ),
+                        );
+                      }
+                      return DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: baseTint,
+                          gradient: LinearGradient(
+                            begin: Alignment(
+                              (lightPos.dx * 2 - 1).clamp(-1.0, 1.0),
+                              (lightPos.dy * 2 - 1).clamp(-1.0, 1.0),
+                            ),
+                            end: Alignment.bottomRight,
+                            colors: [
+                              Colors.white.withValues(alpha: isDark ? 0.16 : 0.55),
+                              baseTint,
+                              Colors.white.withValues(alpha: isDark ? 0.06 : 0.25),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: isDark ? 0.22 : 0.72),
+                            width: 1.0,
+                          ),
+                          borderRadius: BorderRadius.circular(borderRadius),
                         ),
                       );
-                    }
-                    return DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: baseTint,
-                        gradient: LinearGradient(
-                          begin: Alignment(
-                            (lightPos.dx * 2 - 1).clamp(-1.0, 1.0),
-                            (lightPos.dy * 2 - 1).clamp(-1.0, 1.0),
-                          ),
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Colors.white.withValues(alpha: isDark ? 0.16 : 0.55),
-                            baseTint,
-                            Colors.white.withValues(alpha: isDark ? 0.06 : 0.25),
-                          ],
-                        ),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: isDark ? 0.22 : 0.72),
-                          width: 1.0,
-                        ),
-                        borderRadius: BorderRadius.circular(borderRadius),
-                      ),
-                    );
-                  },
+                    },
+                  ),
                 ),
-              ),
-              content,
-            ],
+                content,
+              ],
+            ),
           ),
         ),
       ),

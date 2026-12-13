@@ -11,6 +11,7 @@ import 'core/models/user_settings.dart';
 import 'providers/app_providers.dart';
 import 'ui/screens/responsive_shell.dart';
 import 'ui/theme/aetheria_theme.dart';
+import 'ui/widgets/apple_scroll_behavior.dart';
 
 class AetheriaApp extends ConsumerWidget {
   const AetheriaApp({super.key});
@@ -27,6 +28,7 @@ class AetheriaApp extends ConsumerWidget {
     return MaterialApp(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AetheriaScrollBehavior(),
       theme: AetheriaTheme.light(),
       darkTheme: AetheriaTheme.dark(),
       themeMode: themeMode,

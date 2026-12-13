@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Version = "1.0.5"
+$Version = "1.0.6"
 $Dist = Join-Path $Root "dist"
 $AndroidDist = Join-Path $Dist "android"
 $WinWebDist = Join-Path $Dist "windows-webapp"

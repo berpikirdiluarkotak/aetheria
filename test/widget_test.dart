@@ -252,4 +252,16 @@ void main() {
     expect(find.text('Dunia berada di bawah'), findsOneWidget);
     expect(find.text('Romaji'), findsOneWidget);
   });
+
+  testWidgets('App uses Apple BouncingScrollPhysics globally', (tester) async {
+    await pumpAetheria(tester, size: const Size(390, 844));
+    final scrollConfig = ScrollConfiguration.of(
+      tester.element(find.byType(CustomScrollView).first),
+    );
+    final physics = scrollConfig.getScrollPhysics(
+      tester.element(find.byType(CustomScrollView).first),
+    );
+    expect(physics, isA<BouncingScrollPhysics>());
+    expect((physics as BouncingScrollPhysics).decelerationRate, ScrollDecelerationRate.fast);
+  });
 }

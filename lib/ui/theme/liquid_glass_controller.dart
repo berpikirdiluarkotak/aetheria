@@ -23,6 +23,7 @@ class LiquidGlassController {
   final ValueNotifier<bool> shadersReady = ValueNotifier(false);
 
   StreamSubscription<AccelerometerEvent>? _accelSub;
+  int _lastLightUpdateMs = 0;
 
   Future<void> initialize() async {
     try {
@@ -56,10 +57,15 @@ class LiquidGlassController {
 
   void updatePointerLight(Offset globalPos, Size viewportSize) {
     if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
-    lightPosition.value = Offset(
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastLightUpdateMs < 32) return;
+    final next = Offset(
       (globalPos.dx / viewportSize.width).clamp(0.05, 0.95),
       (globalPos.dy / viewportSize.height).clamp(0.05, 0.95),
     );
+    if ((next - lightPosition.value).distanceSquared < 0.0006) return;
+    _lastLightUpdateMs = now;
+    lightPosition.value = next;
   }
 
   EffectiveGlassTier resolveTier(BuildContext context, UserSettings settings) {

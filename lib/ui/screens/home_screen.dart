@@ -446,6 +446,7 @@ class _OfflineInstantStrip extends StatelessWidget {
                       borderRadius: 16,
                       blurSigma: 18,
                       isElevated: false,
+                      enableBlur: false,
                       padding: const EdgeInsets.all(8),
                       child: Row(
                         children: [
@@ -528,6 +529,7 @@ class _HomeSpotlightBanner extends StatelessWidget {
       child: LiquidGlassSurface(
         borderRadius: 22,
         blurSigma: 24,
+        enableBlur: false,
         padding: EdgeInsets.all(wide ? 18 : 14),
         child: Row(
           children: [

@@ -109,17 +109,19 @@ class _AmbientMeshBackgroundState extends ConsumerState<AmbientMeshBackground>
       valueListenable: controller.shadersReady,
       builder: (context, ready, _) {
         if (tier != EffectiveGlassTier.lite && controller.meshProgram != null) {
-          return CustomPaint(
-            painter: _MeshShaderPainter(
-              program: controller.meshProgram!,
-              timeSeconds: reduceMotion ? 1.5 : _elapsedSeconds,
-              audioEnergy: reduceMotion ? 0.0 : widget.audioEnergy,
-              c1: c1,
-              c2: c2,
-              c3: c3,
-              c4: c4,
+          return RepaintBoundary(
+            child: CustomPaint(
+              painter: _MeshShaderPainter(
+                program: controller.meshProgram!,
+                timeSeconds: reduceMotion ? 1.5 : _elapsedSeconds,
+                audioEnergy: reduceMotion ? 0.0 : widget.audioEnergy,
+                c1: c1,
+                c2: c2,
+                c3: c3,
+                c4: c4,
+              ),
+              size: Size.infinite,
             ),
-            size: Size.infinite,
           );
         }
 
