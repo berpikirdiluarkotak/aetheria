@@ -43,17 +43,15 @@ class LiquidGlassSurface extends ConsumerWidget {
             ? const Color(0xFF1E1D29).withValues(alpha: tier == EffectiveGlassTier.lite ? 0.94 : 0.62)
             : Colors.white.withValues(alpha: tier == EffectiveGlassTier.lite ? 0.95 : 0.70));
 
-    final shape = ContinuousRectangleBorder(
-      borderRadius: BorderRadius.circular(borderRadius * 1.45),
-    );
+    final radius = BorderRadius.circular(borderRadius);
 
     final shadows = isElevated
         ? [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.08),
-              blurRadius: isDark ? 28 : 22,
-              offset: const Offset(0, 10),
-              spreadRadius: -4,
+              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.08),
+              blurRadius: isDark ? 20 : 16,
+              offset: const Offset(0, 8),
+              spreadRadius: -3,
             ),
           ]
         : const <BoxShadow>[];
@@ -64,42 +62,41 @@ class LiquidGlassSurface extends ConsumerWidget {
 
     if (tier == EffectiveGlassTier.lite || !enableBlur) {
       return RepaintBoundary(
-        child: Container(
-          decoration: ShapeDecoration(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
             color: enableBlur
                 ? baseTint
                 : (tintOverride ??
                     (isDark
                         ? const Color(0xFF1F1E2A).withValues(alpha: 0.78)
                         : Colors.white.withValues(alpha: 0.78))),
-            shape: ContinuousRectangleBorder(
-              borderRadius: BorderRadius.circular(borderRadius * 1.45),
-              side: BorderSide(
-                color: isDark
-                    ? Colors.white.withValues(alpha: enableBlur ? 0.24 : 0.16)
-                    : (enableBlur
-                        ? Colors.black.withValues(alpha: 0.14)
-                        : Colors.white.withValues(alpha: 0.68)),
-                width: 1.0,
-              ),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: enableBlur ? 0.24 : 0.16)
+                  : (enableBlur
+                      ? Colors.black.withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.68)),
+              width: 1.0,
             ),
-            shadows: shadows,
+            boxShadow: shadows,
           ),
-          child: content,
+          child: ClipRRect(borderRadius: radius, child: content),
         ),
       );
     }
 
+    // Hardware fast-path ClipRRect + bounded sigma avoids Skia/ANGLE offscreen path stalls.
     final sigma = (tier == EffectiveGlassTier.ultra
-            ? blurSigma
-            : (blurSigma * 0.6))
-        .clamp(6.0, 20.0);
+            ? blurSigma * 0.65
+            : blurSigma * 0.45)
+        .clamp(6.0, 14.0);
 
     return RepaintBoundary(
-      child: Container(
-        decoration: ShapeDecoration(shape: shape, shadows: shadows),
-        child: ClipPath(
-          clipper: ShapeBorderClipper(shape: shape),
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: radius, boxShadow: shadows),
+        child: ClipRRect(
+          borderRadius: radius,
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
             child: Stack(
@@ -141,7 +138,7 @@ class LiquidGlassSurface extends ConsumerWidget {
                             color: Colors.white.withValues(alpha: isDark ? 0.22 : 0.72),
                             width: 1.0,
                           ),
-                          borderRadius: BorderRadius.circular(borderRadius),
+                          borderRadius: radius,
                         ),
                       );
                     },

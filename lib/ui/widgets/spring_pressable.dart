@@ -83,7 +83,9 @@ class _SpringPressableState extends State<SpringPressable>
             ? SystemMouseCursors.click
             : SystemMouseCursors.basic,
         onShowFocusHighlight: (f) => setState(() => _isFocused = f),
-        onShowHoverHighlight: (h) => setState(() => _isHovered = h),
+        onShowHoverHighlight: (h) {
+          if (_isHovered != h) setState(() => _isHovered = h);
+        },
         shortcuts: const <ShortcutActivator, Intent>{
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
           SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
@@ -110,8 +112,7 @@ class _SpringPressableState extends State<SpringPressable>
             builder: (context, child) {
               return Transform.scale(
                 scale: _controller.value.clamp(0.84, 1.06),
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 140),
+                child: Opacity(
                   opacity: widget.enabled ? (_isHovered ? 0.92 : 1.0) : 0.45,
                   child: DecoratedBox(
                     position: DecorationPosition.foreground,
@@ -189,6 +190,9 @@ class AetheriaArtworkImage extends StatelessWidget {
     final resolvedUrl = (url != null && url!.isNotEmpty && !isAssetUrl)
         ? resolveWebSafeUrl(url!)
         : null;
+    final memPx = (size * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(64, 720);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
@@ -197,10 +201,15 @@ class AetheriaArtworkImage extends StatelessWidget {
         height: size,
         child: localImgProvider != null
             ? Image(
-                image: localImgProvider,
+                image: ResizeImage.resizeIfNeeded(
+                  memPx,
+                  memPx,
+                  localImgProvider,
+                ),
                 width: size,
                 height: size,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
                 errorBuilder: (c, e, s) => fallback(),
               )
             : isAssetUrl
@@ -208,7 +217,9 @@ class AetheriaArtworkImage extends StatelessWidget {
                     url!.substring(6),
                     width: size,
                     height: size,
+                    cacheWidth: memPx,
                     fit: BoxFit.cover,
+                    filterQuality: FilterQuality.medium,
                     errorBuilder: (c, e, s) => fallback(),
                   )
                 : resolvedUrl != null
@@ -216,7 +227,9 @@ class AetheriaArtworkImage extends StatelessWidget {
                         resolvedUrl,
                         width: size,
                         height: size,
+                        cacheWidth: memPx,
                         fit: BoxFit.cover,
+                        filterQuality: FilterQuality.medium,
                         errorBuilder: (c, e, s) => fallback(),
                         frameBuilder: (context, child, frame, wasSync) {
                           if (wasSync || frame != null) return child;

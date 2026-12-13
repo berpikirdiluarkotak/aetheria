@@ -85,7 +85,12 @@ class LiquidGlassController {
             : EffectiveGlassTier.balanced;
       case PerformanceTierPreference.auto:
         if (!shadersAvailable) return EffectiveGlassTier.balanced;
-        if (kIsWeb) return EffectiveGlassTier.balanced;
+        // Desktop ANGLE/Skia & Web scroll at 60/120fps without per-frame fragment shaders
+        if (kIsWeb ||
+            PlatformCapabilities.isWindows ||
+            PlatformCapabilities.isLinux) {
+          return EffectiveGlassTier.balanced;
+        }
         return EffectiveGlassTier.ultra;
     }
   }

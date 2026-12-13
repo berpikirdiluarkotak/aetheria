@@ -609,14 +609,21 @@ class _QuickListenStripSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final playback = ref.watch(playbackProvider);
+    final currentTrackId =
+        ref.watch(playbackProvider.select((p) => p.currentTrack?.id));
     final queue = ref.watch(downloadQueueProvider).asData?.value ?? const [];
+    final offlineTrackIds = ref
+            .watch(libraryDataProvider.select((v) => v.asData?.value.downloadedTracks))
+            ?.map((t) => t.id)
+            .toSet() ??
+        const <String>{};
     final cols = viewportWidth >= 1060 ? 3 : (viewportWidth >= 660 ? 2 : 1);
     final displayItems = shelf.items.take(cols == 1 ? 6 : cols * 4).toList();
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 22),
-      child: Column(
+      child: RepaintBoundary(
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -647,14 +654,12 @@ class _QuickListenStripSection extends ConsumerWidget {
             itemBuilder: (context, idx) {
               final item = displayItems[idx];
               final isPlaying =
-                  item.isPlayable && playback.currentTrack?.id == item.videoId;
+                  item.isPlayable && currentTrackId == item.videoId;
               final activeTask = item.videoId != null
                   ? queue.where((q) => q.trackId == item.videoId).firstOrNull
                   : null;
-              final dbTrack = item.videoId != null
-                  ? ref.read(databaseProvider).getTrack(item.videoId!)
-                  : null;
-              final isOffline = dbTrack?.isOfflineAvailable ?? false;
+              final isOffline =
+                  item.videoId != null && offlineTrackIds.contains(item.videoId);
 
               return SpringPressable(
                 semanticLabel: item.title,
@@ -754,6 +759,7 @@ class _QuickListenStripSection extends ConsumerWidget {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -771,8 +777,9 @@ class _EditorialShelfSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -802,8 +809,9 @@ class _EditorialShelfSection extends StatelessWidget {
               separatorBuilder: (c, i) => const SizedBox(width: 14),
               itemBuilder: (context, idx) {
                 final item = shelf.items[idx];
-                return SizedBox(
-                  width: 162,
+                return RepaintBoundary(
+                  child: SizedBox(
+                    width: 162,
                   child: SpringPressable(
                     semanticLabel: '${item.title} ${item.subtitle}',
                     focusRadius: BorderRadius.circular(18),
@@ -871,11 +879,13 @@ class _EditorialShelfSection extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
                 );
               },
             ),
           ),
         ],
+      ),
       ),
     );
   }

@@ -1,5 +1,5 @@
 #define MyAppName "Aetheria"
-#define MyAppVersion "1.0.6"
+#define MyAppVersion "1.0.7"
 #define MyAppPublisher "Aetheria Music"
 #define MyAppExeName "aetheria.exe"
 
