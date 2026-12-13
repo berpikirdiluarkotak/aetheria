@@ -32,7 +32,8 @@ class ResponsiveAppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     final navNotifier = ref.read(navigationProvider.notifier);
-    final playback = ref.watch(playbackProvider);
+    final palette = ref.watch(playbackProvider.select((p) => p.currentTrack?.palette));
+    final hasTrack = ref.watch(playbackProvider.select((p) => p.currentTrack != null));
     final glassCtrl = ref.watch(liquidGlassControllerProvider);
     final size = MediaQuery.sizeOf(context);
 
@@ -70,18 +71,18 @@ class ResponsiveAppShell extends ConsumerWidget {
               // Dynamic background adapting subtly to current track palette
               Positioned.fill(
                 child: AmbientMeshBackground(
-                  palette: playback.currentTrack?.palette,
-                  audioEnergy: playback.audioEnergy,
+                  palette: palette,
+                  audioEnergy: 0.0,
                   isNowPlaying: false,
                 ),
               ),
 
               if (isPhone)
-                _PhoneShellLayout(nav: nav, playback: playback)
+                _PhoneShellLayout(nav: nav, hasTrack: hasTrack)
               else if (isTablet)
-                _TabletShellLayout(nav: nav, playback: playback)
+                _TabletShellLayout(nav: nav, hasTrack: hasTrack)
               else
-                _DesktopShellLayout(nav: nav, playback: playback),
+                _DesktopShellLayout(nav: nav),
 
               // Animated Full-Screen Now Playing Overlay (Phone & Tablet Split-View)
               if (nav.nowPlayingOpen)
@@ -113,17 +114,19 @@ class ResponsiveAppShell extends ConsumerWidget {
     AppNavDestination tab, {
     required double bottomPadding,
   }) {
-    return switch (tab) {
-      AppNavDestination.home => HomeScreen(bottomContentPadding: bottomPadding),
-      AppNavDestination.explore =>
-        ExploreScreen(bottomContentPadding: bottomPadding),
-      AppNavDestination.search =>
-        SearchScreen(bottomContentPadding: bottomPadding),
-      AppNavDestination.library =>
-        LibraryScreen(bottomContentPadding: bottomPadding),
-      AppNavDestination.you =>
-        YouSettingsScreen(bottomContentPadding: bottomPadding),
-    };
+    return RepaintBoundary(
+      child: switch (tab) {
+        AppNavDestination.home => HomeScreen(bottomContentPadding: bottomPadding),
+        AppNavDestination.explore =>
+          ExploreScreen(bottomContentPadding: bottomPadding),
+        AppNavDestination.search =>
+          SearchScreen(bottomContentPadding: bottomPadding),
+        AppNavDestination.library =>
+          LibraryScreen(bottomContentPadding: bottomPadding),
+        AppNavDestination.you =>
+          YouSettingsScreen(bottomContentPadding: bottomPadding),
+      },
+    );
   }
 }
 
@@ -131,14 +134,13 @@ class ResponsiveAppShell extends ConsumerWidget {
 
 class _PhoneShellLayout extends ConsumerWidget {
   final NavigationState nav;
-  final PlaybackSnapshot playback;
+  final bool hasTrack;
 
-  const _PhoneShellLayout({required this.nav, required this.playback});
+  const _PhoneShellLayout({required this.nav, required this.hasTrack});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final navNotifier = ref.read(navigationProvider.notifier);
-    final hasTrack = playback.currentTrack != null;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final isSearch = nav.tab == AppNavDestination.search;
 
@@ -206,14 +208,13 @@ class _PhoneShellLayout extends ConsumerWidget {
 
 class _TabletShellLayout extends ConsumerWidget {
   final NavigationState nav;
-  final PlaybackSnapshot playback;
+  final bool hasTrack;
 
-  const _TabletShellLayout({required this.nav, required this.playback});
+  const _TabletShellLayout({required this.nav, required this.hasTrack});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final navNotifier = ref.read(navigationProvider.notifier);
-    final hasTrack = playback.currentTrack != null;
 
     return SafeArea(
       child: Row(
@@ -255,9 +256,8 @@ class _TabletShellLayout extends ConsumerWidget {
 
 class _DesktopShellLayout extends ConsumerWidget {
   final NavigationState nav;
-  final PlaybackSnapshot playback;
 
-  const _DesktopShellLayout({required this.nav, required this.playback});
+  const _DesktopShellLayout({required this.nav});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -493,113 +493,120 @@ class _CollapsibleLiquidSidebar extends ConsumerWidget {
               )
             else
               const SizedBox(height: 8),
-            ..._items.map((item) {
-              final selected = currentTab == item.dest;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: SpringPressable(
-                  semanticLabel: item.label,
-                  onPressed: () => onSelectTab(item.dest),
-                  child: Container(
-                    height: 44,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: collapsed ? 0 : 10,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      color: selected
-                          ? theme.colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
-                          : Colors.transparent,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: collapsed
-                          ? MainAxisAlignment.center
-                          : MainAxisAlignment.start,
-                      children: [
-                        if (!collapsed)
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            width: 3,
-                            height: selected ? 18 : 0,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(2),
-                              color: theme.colorScheme.primary,
-                            ),
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  ..._items.map((item) {
+                    final selected = currentTab == item.dest;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: SpringPressable(
+                        semanticLabel: item.label,
+                        onPressed: () => onSelectTab(item.dest),
+                        child: Container(
+                          height: 44,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: collapsed ? 0 : 10,
                           ),
-                        Icon(
-                          item.icon,
-                          size: 20,
-                          color: selected
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onSurface,
-                        ),
-                        if (!collapsed) ...[
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            color: selected
+                                ? theme.colorScheme.primary
+                                    .withValues(alpha: isDark ? 0.18 : 0.12)
+                                : Colors.transparent,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: collapsed
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
+                            children: [
+                              if (!collapsed)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  width: 3,
+                                  height: selected ? 18 : 0,
+                                  margin: const EdgeInsets.only(right: 8),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(2),
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              Icon(
+                                item.icon,
+                                size: 20,
+                                color: selected
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface,
                               ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }),
-            if (!collapsed && showPlaylists && playlists.isNotEmpty) ...[
-              const Divider(height: 22),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text(
-                  'PLAYLIST',
-                  style: theme.textTheme.labelMedium,
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: playlists.length,
-                  itemBuilder: (ctx, i) {
-                    final pl = playlists[i];
-                    return ListTile(
-                      dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                      leading: AetheriaArtworkImage(
-                        url: pl.thumbnailUrl,
-                        size: 30,
-                        borderRadius: 6,
-                        fallbackTitle: pl.title,
-                      ),
-                      title: Text(
-                        pl.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => CollectionDetailScreen(
-                            browseId: pl.id,
-                            titleHint: pl.title,
-                            thumbnailHint: pl.thumbnailUrl,
-                            localPlaylist: pl,
+                              if (!collapsed) ...[
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ),
                     );
-                  },
-                ),
+                  }),
+                  if (!collapsed && showPlaylists && playlists.isNotEmpty) ...[
+                    const Divider(height: 22),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        'PLAYLIST',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                    ),
+                    ...playlists.map(
+                      (pl) => ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                        ),
+                        leading: AetheriaArtworkImage(
+                          url: pl.thumbnailUrl,
+                          size: 30,
+                          borderRadius: 6,
+                          fallbackTitle: pl.title,
+                        ),
+                        title: Text(
+                          pl.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => CollectionDetailScreen(
+                              browseId: pl.id,
+                              titleHint: pl.title,
+                              thumbnailHint: pl.thumbnailUrl,
+                              localPlaylist: pl,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -622,7 +629,9 @@ class _DesktopTitleBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isMac = PlatformCapabilities.isMacOS;
     final desktop = ref.read(desktopIntegrationProvider);
-    final playback = ref.watch(playbackProvider);
+    final headerTrack = ref.watch(
+      playbackProvider.select((p) => (hasTrack: p.currentTrack != null, badge: p.qualityBadge)),
+    );
     final offline = ref.watch(effectiveOfflineProvider);
     final progressSync = ref.watch(progressSyncProvider);
     final theme = Theme.of(context);
@@ -678,7 +687,7 @@ class _DesktopTitleBar extends ConsumerWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              if (offline || playback.currentTrack != null)
+              if (offline || headerTrack.hasTrack)
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -690,7 +699,7 @@ class _DesktopTitleBar extends ConsumerWidget {
                         .withValues(alpha: 0.14),
                   ),
                   child: Text(
-                    offline ? 'Mode Offline' : playback.qualityBadge,
+                    offline ? 'Mode Offline' : headerTrack.badge,
                     style: theme.textTheme.labelMedium?.copyWith(
                       fontSize: 11,
                       color: offline

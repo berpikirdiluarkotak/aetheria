@@ -1,4 +1,6 @@
 import 'package:aetheria/app.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:aetheria/core/models/lyrics_model.dart';
 import 'package:aetheria/core/models/track.dart';
 import 'package:aetheria/core/models/user_settings.dart';
@@ -263,5 +265,39 @@ void main() {
     );
     expect(physics, isA<BouncingScrollPhysics>());
     expect((physics as BouncingScrollPhysics).decelerationRate, ScrollDecelerationRate.fast);
+  });
+
+  testWidgets('Desktop mouse wheel interpolates smoothly via Ticker glide', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await pumpAetheria(tester, size: const Size(1366, 460));
+      final customScrollFinder = find.byType(CustomScrollView).first;
+      final scrollableFinder = find.descendant(
+        of: customScrollFinder,
+        matching: find.byType(Scrollable),
+      ).first;
+      final state = tester.state<ScrollableState>(scrollableFinder);
+      expect(state.position.maxScrollExtent, greaterThan(50));
+      final initialPixels = state.position.pixels;
+
+      final center = tester.getCenter(customScrollFinder);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: center,
+          kind: PointerDeviceKind.mouse,
+          scrollDelta: const Offset(0, 120),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final midPixels = state.position.pixels;
+      expect(midPixels, greaterThan(initialPixels));
+      expect(midPixels, lessThan(initialPixels + 150));
+
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(state.position.pixels, greaterThan(midPixels));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

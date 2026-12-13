@@ -5,6 +5,7 @@ import '../../core/models/track.dart';
 import '../../core/models/ytm_models.dart';
 import '../../core/utils/time_formatter.dart';
 import '../../providers/app_providers.dart';
+import '../widgets/apple_scroll_behavior.dart';
 import '../widgets/liquid_glass_surface.dart';
 import '../widgets/spring_pressable.dart';
 import '../widgets/state_views.dart';
@@ -29,8 +30,10 @@ class HomeScreen extends ConsumerWidget {
 
     return RefreshIndicator(
       onRefresh: () => ref.read(homeFeedProvider.notifier).refresh(),
-      child: CustomScrollView(
-        slivers: [
+      child: SmoothScrollBuilder(
+        builder: (context, scrollCtrl) => CustomScrollView(
+          controller: scrollCtrl,
+          slivers: [
           SliverToBoxAdapter(
             child: SafeArea(
               bottom: false,
@@ -338,6 +341,7 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -429,9 +433,11 @@ class _OfflineInstantStrip extends StatelessWidget {
           const SizedBox(height: 10),
           SizedBox(
             height: 76,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
+            child: SmoothScrollBuilder(
+              builder: (context, stripCtrl) => ListView.separated(
+                controller: stripCtrl,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
               itemCount: tracks.length,
               separatorBuilder: (c, i) => const SizedBox(width: 10),
               itemBuilder: (context, idx) {
@@ -499,6 +505,7 @@ class _OfflineInstantStrip extends StatelessWidget {
                   ),
                 );
               },
+            ),
             ),
           ),
         ],
@@ -641,122 +648,155 @@ class _QuickListenStripSection extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: displayItems.length,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 12,
-              mainAxisExtent: 70,
-            ),
-            itemBuilder: (context, idx) {
-              final item = displayItems[idx];
-              final isPlaying =
-                  item.isPlayable && currentTrackId == item.videoId;
-              final activeTask = item.videoId != null
-                  ? queue.where((q) => q.trackId == item.videoId).firstOrNull
-                  : null;
-              final isOffline =
-                  item.videoId != null && offlineTrackIds.contains(item.videoId);
+          // Direct Column-of-Rows avoids nested ShrinkWrap GridView layout passes
+          ...List.generate((displayItems.length / cols).ceil(), (rowIdx) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: rowIdx + 1 < (displayItems.length / cols).ceil() ? 10 : 0),
+              child: Row(
+                children: List.generate(cols, (colIdx) {
+                  final idx = rowIdx * cols + colIdx;
+                  if (idx >= displayItems.length) {
+                    return const Expanded(child: SizedBox(height: 70));
+                  }
+                  final item = displayItems[idx];
+                  final isPlaying =
+                      item.isPlayable && currentTrackId == item.videoId;
+                  final activeTask = item.videoId != null
+                      ? queue.where((q) => q.trackId == item.videoId).firstOrNull
+                      : null;
+                  final isOffline = item.videoId != null &&
+                      offlineTrackIds.contains(item.videoId);
 
-              return SpringPressable(
-                semanticLabel: item.title,
-                focusRadius: BorderRadius.circular(16),
-                onPressed: () => onTapItem(item),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    color: isPlaying
-                        ? theme.colorScheme.primary.withValues(alpha: 0.14)
-                        : (isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : Colors.black.withValues(alpha: 0.04)),
-                    border: Border.all(
-                      color: isPlaying
-                          ? theme.colorScheme.primary.withValues(alpha: 0.45)
-                          : theme.colorScheme.outlineVariant
-                              .withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      AetheriaArtworkImage(
-                        url: item.thumbnailUrl,
-                        size: 50,
-                        borderRadius: 11,
-                        fallbackTitle: item.title,
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(left: colIdx > 0 ? 12 : 0),
+                      child: SizedBox(
+                        height: 70,
+                        child: SpringPressable(
+                          semanticLabel: item.title,
+                          focusRadius: BorderRadius.circular(16),
+                          onPressed: () => onTapItem(item),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              color: isPlaying
+                                  ? theme.colorScheme.primary
+                                      .withValues(alpha: 0.16)
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : Colors.white.withValues(alpha: 0.56)),
+                              border: Border.all(
                                 color: isPlaying
                                     ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurface,
+                                        .withValues(alpha: 0.50)
+                                    : Colors.white.withValues(
+                                        alpha: isDark ? 0.16 : 0.72,
+                                      ),
                               ),
                             ),
-                            if (item.subtitle.isNotEmpty)
-                              Text(
-                                item.subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
                               ),
-                          ],
+                              child: Row(
+                                children: [
+                                  AetheriaArtworkImage(
+                                    url: item.thumbnailUrl,
+                                    size: 50,
+                                    borderRadius: 11,
+                                    fallbackTitle: item.title,
+                                  ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyLarge
+                                              ?.copyWith(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: isPlaying
+                                                ? theme.colorScheme.primary
+                                                : theme.colorScheme.onSurface,
+                                          ),
+                                        ),
+                                        if (item.subtitle.isNotEmpty)
+                                          Text(
+                                            item.subtitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (item.isPlayable)
+                                    if (activeTask != null &&
+                                        activeTask.state ==
+                                            DownloadState.downloading)
+                                      const Padding(
+                                        padding:
+                                            EdgeInsets.symmetric(horizontal: 8),
+                                        child: SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      IconButton(
+                                        tooltip: isOffline
+                                            ? 'Simpan file'
+                                            : 'Unduh lagu',
+                                        icon: Icon(
+                                          isOffline
+                                              ? Icons.offline_pin_rounded
+                                              : Icons.download_outlined,
+                                          size: 18,
+                                          color: isOffline
+                                              ? theme.colorScheme.primary
+                                              : theme
+                                                  .colorScheme.onSurfaceVariant,
+                                        ),
+                                        onPressed: () {
+                                          final t = item.toTrack();
+                                          ref
+                                              .read(downloadManagerProvider)
+                                              .enqueueTrack(t);
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Mengunduh "${t.title}"...',
+                                              ),
+                                              duration:
+                                                  const Duration(seconds: 2),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      if (item.isPlayable)
-                        if (activeTask != null &&
-                            activeTask.state == DownloadState.downloading)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        else
-                          IconButton(
-                            tooltip: isOffline ? 'Simpan file' : 'Unduh lagu',
-                            icon: Icon(
-                              isOffline
-                                  ? Icons.offline_pin_rounded
-                                  : Icons.download_outlined,
-                              size: 18,
-                              color: isOffline
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
-                            onPressed: () {
-                              final t = item.toTrack();
-                              ref.read(downloadManagerProvider).enqueueTrack(t);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Mengunduh "${t.title}"...'),
-                                  duration: const Duration(seconds: 2),
-                                ),
-                              );
-                            },
-                          ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+                    ),
+                  );
+                }),
+              ),
+            );
+          }),
         ],
       ),
       ),
@@ -802,9 +842,11 @@ class _EditorialShelfSection extends StatelessWidget {
           const SizedBox(height: 12),
           SizedBox(
             height: 222,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
+            child: SmoothScrollBuilder(
+              builder: (context, shelfCtrl) => ListView.separated(
+                controller: shelfCtrl,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
               itemCount: shelf.items.length,
               separatorBuilder: (c, i) => const SizedBox(width: 14),
               itemBuilder: (context, idx) {
@@ -816,19 +858,31 @@ class _EditorialShelfSection extends StatelessWidget {
                     semanticLabel: '${item.title} ${item.subtitle}',
                     focusRadius: BorderRadius.circular(18),
                     onPressed: () => onTapItem(item),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.05)
-                            : Colors.black.withValues(alpha: 0.035),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? [
+                                  Colors.white.withValues(alpha: 0.12),
+                                  const Color(0xFF1D1C28).withValues(alpha: 0.56),
+                                  Colors.white.withValues(alpha: 0.04),
+                                ]
+                              : [
+                                  Colors.white.withValues(alpha: 0.82),
+                                  Colors.white.withValues(alpha: 0.54),
+                                  Colors.white.withValues(alpha: 0.64),
+                                ],
+                        ),
                         border: Border.all(
-                          color: theme.colorScheme.outlineVariant
-                              .withValues(alpha: 0.22),
+                          color: Colors.white.withValues(alpha: isDark ? 0.18 : 0.78),
                         ),
                       ),
-                      child: Column(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Stack(
@@ -878,10 +932,12 @@ class _EditorialShelfSection extends StatelessWidget {
                         ],
                       ),
                     ),
+                    ),
                   ),
                 ),
                 );
               },
+            ),
             ),
           ),
         ],

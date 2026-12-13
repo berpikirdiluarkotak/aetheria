@@ -35,7 +35,6 @@ class _SpringPressableState extends State<SpringPressable>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   bool _isFocused = false;
-  bool _isHovered = false;
 
   @override
   void initState() {
@@ -82,9 +81,8 @@ class _SpringPressableState extends State<SpringPressable>
         mouseCursor: isInteractive
             ? SystemMouseCursors.click
             : SystemMouseCursors.basic,
-        onShowFocusHighlight: (f) => setState(() => _isFocused = f),
-        onShowHoverHighlight: (h) {
-          if (_isHovered != h) setState(() => _isHovered = h);
+        onShowFocusHighlight: (f) {
+          if (_isFocused != f) setState(() => _isFocused = f);
         },
         shortcuts: const <ShortcutActivator, Intent>{
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -110,23 +108,26 @@ class _SpringPressableState extends State<SpringPressable>
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, child) {
-              return Transform.scale(
-                scale: _controller.value.clamp(0.84, 1.06),
-                child: Opacity(
-                  opacity: widget.enabled ? (_isHovered ? 0.92 : 1.0) : 0.45,
-                  child: DecoratedBox(
-                    position: DecorationPosition.foreground,
-                    decoration: BoxDecoration(
-                      borderRadius:
-                          widget.focusRadius ?? BorderRadius.circular(14),
-                      border: _isFocused
-                          ? Border.all(color: focusColor, width: 2.0)
-                          : null,
-                    ),
-                    child: child,
+              final s = _controller.value.clamp(0.84, 1.06);
+              Widget out = child!;
+              if (!widget.enabled) {
+                out = Opacity(opacity: 0.45, child: out);
+              }
+              if (_isFocused) {
+                out = DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius:
+                        widget.focusRadius ?? BorderRadius.circular(14),
+                    border: Border.all(color: focusColor, width: 2.0),
                   ),
-                ),
-              );
+                  child: out,
+                );
+              }
+              if ((s - 1.0).abs() > 0.001) {
+                return Transform.scale(scale: s, child: out);
+              }
+              return out;
             },
             child: widget.child,
           ),

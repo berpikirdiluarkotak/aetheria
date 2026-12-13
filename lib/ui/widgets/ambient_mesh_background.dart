@@ -83,23 +83,57 @@ class _AmbientMeshBackgroundState extends ConsumerState<AmbientMeshBackground>
         : Color.lerp(pal.darkBaseColor, DesignTokens.lightBgBottom, 0.88)!;
 
     if (!widget.isNowPlaying) {
-      // Home / Browse / Search subtle frosted ambient gradient matching Screenshot 1
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: isDark
-                ? [
-                    Color.lerp(DesignTokens.darkBgTop, c1, 0.25)!,
-                    DesignTokens.darkBgBottom,
-                    Color.lerp(DesignTokens.darkBgBottom, c2, 0.18)!,
-                  ]
-                : [
-                    Color.lerp(DesignTokens.lightBgTop, c1, 0.28)!,
-                    DesignTokens.lightBgBottom,
-                    Color.lerp(DesignTokens.lightBgBottom, c2, 0.22)!,
-                  ],
+      // Rich layered radial color mesh behind translucent glass chrome (cached in RepaintBoundary)
+      final glow1 = (isDark ? c1 : pal.primaryColor).withValues(alpha: isDark ? 0.34 : 0.24);
+      final glow2 = (isDark ? c2 : pal.secondaryColor).withValues(alpha: isDark ? 0.26 : 0.20);
+      final glow3 = (isDark ? c3 : pal.accentColor).withValues(alpha: isDark ? 0.22 : 0.18);
+      final baseTop = isDark
+          ? Color.lerp(DesignTokens.darkBgTop, c1, 0.24)!
+          : Color.lerp(DesignTokens.lightBgTop, c1, 0.20)!;
+      final baseBottom = isDark
+          ? DesignTokens.darkBgBottom
+          : DesignTokens.lightBgBottom;
+
+      return RepaintBoundary(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [baseTop, baseBottom],
+            ),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(-0.75, -0.65),
+                    radius: 0.95,
+                    colors: [glow1, Colors.transparent],
+                  ),
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.85, -0.35),
+                    radius: 0.90,
+                    colors: [glow2, Colors.transparent],
+                  ),
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.15, 0.88),
+                    radius: 0.95,
+                    colors: [glow3, Colors.transparent],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );

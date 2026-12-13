@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../providers/app_providers.dart';
+import '../widgets/apple_scroll_behavior.dart';
 import '../widgets/spring_pressable.dart';
 import '../widgets/state_views.dart';
 import 'detail_screen.dart';
@@ -71,8 +72,10 @@ class ExploreScreen extends ConsumerWidget {
                           description: 'Coba muat ulang beberapa saat lagi.',
                         );
                       }
-                      return ListView.builder(
-                        padding: EdgeInsets.only(bottom: bottomContentPadding),
+                      return SmoothScrollBuilder(
+                        builder: (context, expCtrl) => ListView.builder(
+                          controller: expCtrl,
+                          padding: EdgeInsets.only(bottom: bottomContentPadding),
                         itemCount: feed.shelves.length,
                         itemBuilder: (context, idx) {
                           final shelf = feed.shelves[idx];
@@ -93,10 +96,13 @@ class ExploreScreen extends ConsumerWidget {
                                 const SizedBox(height: 12),
                                 SizedBox(
                                   height: 200,
-                                  child: ListView.separated(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                    ),
+                                  child: SmoothScrollBuilder(
+                                    builder: (context, rowCtrl) =>
+                                        ListView.separated(
+                                      controller: rowCtrl,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
                                     scrollDirection: Axis.horizontal,
                                     itemCount: shelf.items.length,
                                     separatorBuilder: (c, i) =>
@@ -160,11 +166,13 @@ class ExploreScreen extends ConsumerWidget {
                                       );
                                     },
                                   ),
+                                  ),
                                 ),
                               ],
                             ),
                           );
                         },
+                      ),
                       );
                     },
                   ),

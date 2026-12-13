@@ -40,16 +40,16 @@ class LiquidGlassSurface extends ConsumerWidget {
 
     final baseTint = tintOverride ??
         (isDark
-            ? const Color(0xFF1E1D29).withValues(alpha: tier == EffectiveGlassTier.lite ? 0.94 : 0.62)
-            : Colors.white.withValues(alpha: tier == EffectiveGlassTier.lite ? 0.95 : 0.70));
+            ? const Color(0xFF1A1926).withValues(alpha: tier == EffectiveGlassTier.lite ? 0.92 : 0.38)
+            : Colors.white.withValues(alpha: tier == EffectiveGlassTier.lite ? 0.94 : 0.52));
 
     final radius = BorderRadius.circular(borderRadius);
 
     final shadows = isElevated
         ? [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.08),
-              blurRadius: isDark ? 20 : 16,
+              color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.08),
+              blurRadius: isDark ? 24 : 18,
               offset: const Offset(0, 8),
               spreadRadius: -3,
             ),
@@ -65,18 +65,30 @@ class LiquidGlassSurface extends ConsumerWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: radius,
-            color: enableBlur
-                ? baseTint
-                : (tintOverride ??
-                    (isDark
-                        ? const Color(0xFF1F1E2A).withValues(alpha: 0.78)
-                        : Colors.white.withValues(alpha: 0.78))),
+            gradient: enableBlur
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: isDark
+                        ? [
+                            Colors.white.withValues(alpha: 0.14),
+                            const Color(0xFF1E1D2B).withValues(alpha: 0.62),
+                            Colors.white.withValues(alpha: 0.05),
+                          ]
+                        : [
+                            Colors.white.withValues(alpha: 0.86),
+                            Colors.white.withValues(alpha: 0.62),
+                            Colors.white.withValues(alpha: 0.72),
+                          ],
+                  ),
+            color: enableBlur ? baseTint : null,
             border: Border.all(
               color: isDark
-                  ? Colors.white.withValues(alpha: enableBlur ? 0.24 : 0.16)
+                  ? Colors.white.withValues(alpha: enableBlur ? 0.24 : 0.22)
                   : (enableBlur
                       ? Colors.black.withValues(alpha: 0.14)
-                      : Colors.white.withValues(alpha: 0.68)),
+                      : Colors.white.withValues(alpha: 0.82)),
               width: 1.0,
             ),
             boxShadow: shadows,
@@ -86,11 +98,11 @@ class LiquidGlassSurface extends ConsumerWidget {
       );
     }
 
-    // Hardware fast-path ClipRRect + bounded sigma avoids Skia/ANGLE offscreen path stalls.
+    // Optical glass blur bounded for 60/120Hz compositing while preserving clear depth
     final sigma = (tier == EffectiveGlassTier.ultra
-            ? blurSigma * 0.65
-            : blurSigma * 0.45)
-        .clamp(6.0, 14.0);
+            ? blurSigma * 0.75
+            : blurSigma * 0.55)
+        .clamp(10.0, 18.0);
 
     return RepaintBoundary(
       child: DecoratedBox(
